@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in DynaST
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clearly describe what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Provide a minimal Python snippet or CLI command.
+      placeholder: |
+        import dynast
+        ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, PyTorch/CUDA version, and DynaST version.
+      placeholder: |
+        - OS: Ubuntu 22.04
+        - Python: 3.11
+        - PyTorch: 2.3 (CUDA 12.1)
+        - DynaST: 0.1.0
+    validations:
+      required: true

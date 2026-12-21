@@ -1,0 +1,120 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/_static/logo/dynast_logo_dark.svg">
+    <img alt="DynaST logo" src="docs/_static/logo/dynast_logo_horizontal.svg" width="460">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>Generative four-dimensional spatial transcriptomics from sparse snapshots</strong>
+</p>
+
+<p align="center">
+  <a href="https://dynast-4d.readthedocs.io"><img src="https://img.shields.io/badge/docs-readthedocs-2563EB?logo=readthedocs&logoColor=white" alt="Documentation"></a>
+  <a href="https://github.com/GYQ-form/DynaST/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C3AED" alt="Release v0.1.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16A34A" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
+  <a href="https://doi.org/10.5281/zenodo.25473831"><img src="https://img.shields.io/badge/Zenodo-demo%20data-0EA5E9" alt="Zenodo Demo Data"></a>
+</p>
+
+---
+
+<p align="center">
+  <img src="docs/_static/dynast_4d_preview.gif" alt="DynaST 4D reconstruction preview" width="760">
+</p>
+
+**DynaST** (*Dynamic neural analysis of Spatiotemporal Transcriptomics*)
+transforms sparse, unpaired 2D or 3D spatial transcriptomics snapshots into
+**continuous, queryable 4D (3D space + time) virtual tissues**.
+
+- **Stage 1 — Count-based ZINB-VAE**: maps raw spatial counts onto a smooth
+  latent manifold while accounting for library size, overdispersion, and dropout.
+- **Stage 2 — Domain-conditioned dual Neural ODEs**: evolves latent
+  transcriptional states ($dz/dt = f_\theta(z, t, d)$) and physical coordinates
+  ($dX/dt = v_\phi(X, t, d)$) jointly via **fused entropic optimal transport**,
+  requiring **no lineage barcodes or cell-to-cell tracking**.
+
+## Why Continuous 4D Matters
+
+1. **Temporal microscope across unmeasured intervals** — uncovers transient
+   inter-instar *Eip71CD* ecdysone surges in *Drosophila*, fetal-liver globin
+   switching (E12.0–E12.5) in mouse embryos, and an unbroken four-wave cascade
+   across withheld hair-follicle gaps.
+2. **Multi-scale 3D spatial maturation gradients** — resolves whole-embryo
+   central-before-peripheral neuronal heterochrony and intra-compartmental
+   superficial-to-deep differentiation conveyor belts in true 3D coordinates.
+3. **Kinetic persistence & baseline-subtracted perturbation analysis** —
+   separates constitutive mutant baselines from dynamic pathology
+   ($\Delta\Delta = \Delta_{\text{gap}} - \Delta_{S_0}$) and reveals how
+   immune CRISPR perturbations rewrite multi-day niche persistence clocks.
+
+## Installation
+
+```bash
+git clone https://github.com/GYQ-form/DynaST.git
+cd DynaST
+pip install -e .
+```
+
+Optional extras: `".[viz]"`, `".[repro]"`, `".[docs]"`, `".[dev]"`.
+See the [installation guide](https://dynast-4d.readthedocs.io/en/latest/installation.html) for Conda setup and GPU notes.
+
+## Quickstart
+
+```python
+import dynast
+
+# Fit Stage 1 (ZINB-VAE) and Stage 2 (dual Neural ODEs) on AnnData snapshots
+model = dynast.DynaST(pre_epochs=100, dyn_epochs=200, state_mode="cell")
+model.fit(adatas, time_points=[0, 1, 2, 3, 4], domain_key="domain")
+
+# Query arbitrary unobserved continuous time points
+frames = model.predict([1.5, 2.5, 3.5], origin="nearest")
+
+# Save and reload checkpoints
+model.save("my_dynast_ckpt")
+reloaded = dynast.DynaST.load("my_dynast_ckpt")
+```
+
+## Command-Line Interface
+
+```bash
+dynast-sim --setting corr_sine_twist --mode interp --decoder ZINB --save_checkpoint
+dynast-train --dataset drosophila --path B --decoder ZINB --no_loto --save_checkpoint
+dynast-predict --checkpoint path/to/ckpt --t_eval "15,18,21,...,96" --out_dir dense_out/
+dynast-viewer --help
+```
+
+## Tutorials
+
+Interactive notebooks backed by compact Zenodo demo archives (`dynast.datasets`):
+
+| # | Notebook | System | Key Biological Insight |
+| --- | --- | --- | --- |
+| 1 | [`01_simulation_4d_benchmark.ipynb`](tutorials/01_simulation_4d_benchmark.ipynb) | Synthetic 4D twist + growth | Disentangling nonlinear gene regulation from non-affine 3D flow |
+| 2 | [`02_drosophila_metamorphosis_4d.ipynb`](tutorials/02_drosophila_metamorphosis_4d.ipynb) | *Drosophila* Flysta3D (15–96 h AEL) | Transient *Eip71CD* ecdysone pulses & *Lsp2*/*Lsp1beta* acceleration |
+| 3 | [`03_hair_follicle_organogenesis_4d.ipynb`](tutorials/03_hair_follicle_organogenesis_4d.ipynb) | Hair follicle 3DEEP-HybISS (WT/KO) | Four-wave cascade, 3D conveyor belts & *Foxn1*-KO 3-stage pathology |
+| 4 | [`04_spac_seq_crispr_tumor_4d.ipynb`](tutorials/04_spac_seq_crispr_tumor_4d.ipynb) | Tumor CRISPR SPAC-seq (Days 4–10) | Niche immune persistence clocks & 2,352 guide trajectories |
+
+## Documentation & Reproducibility
+
+- **Documentation**: https://dynast-4d.readthedocs.io
+- **Paper figure scripts**: [`reproducibility/`](reproducibility/README.md)
+- **Demo data (Zenodo)**: `https://doi.org/10.5281/zenodo.25473831`
+
+## Citation
+
+```bibtex
+@article{gong2026dynast,
+  title   = {Generative four-dimensional spatial transcriptomics reconstructs
+             continuous tissue morphogenesis and microenvironmental dynamics},
+  author  = {Gong, Yuqiao and Sang, Yuling and Yuan, Xin and Gao, Ruitian
+             and Yu, Zhangsheng and Chen, Jinmiao},
+  year    = {2026},
+  note    = {Manuscript submitted for publication. Code: https://github.com/GYQ-form/DynaST}
+}
+```
+
+## License
+
+Released under the [MIT License](LICENSE).

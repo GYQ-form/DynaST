@@ -1,0 +1,106 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dynast"
+version = "0.1.0"
+description = "Generative four-dimensional spatial transcriptomics from sparse snapshots"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Yuqiao Gong", email = "79566479+GYQ-form@users.noreply.github.com" },
+]
+keywords = [
+    "spatial-transcriptomics",
+    "4D-reconstruction",
+    "neural-ODE",
+    "optimal-transport",
+    "developmental-biology",
+    "single-cell",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.23",
+    "scipy>=1.10",
+    "pandas>=1.5",
+    "anndata>=0.9",
+    "scanpy>=1.9",
+    "h5py>=3.7",
+    "scikit-learn>=1.2",
+    "scikit-image>=0.20",
+    "matplotlib>=3.6",
+    "torch>=2.0",
+    "torchdiffeq>=0.2.3",
+    "POT>=0.9",
+]
+
+[project.optional-dependencies]
+viz = [
+    "plotly>=5.14",
+    "imageio>=2.28",
+    "Pillow>=9.5",
+    "open3d>=0.17",
+    "dash>=2.11",
+]
+repro = [
+    "statsmodels>=0.14",
+    "seaborn>=0.12",
+    "gseapy>=1.0",
+    "requests>=2.28",
+    "openpyxl>=3.1",
+    "umap-learn>=0.5",
+    "zarr>=2.14",
+    "mpmath>=1.3",
+]
+docs = [
+    "sphinx>=7.0",
+    "pydata-sphinx-theme>=0.15",
+    "myst-nb>=1.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-design>=0.5",
+    "sphinx-autodoc-typehints>=1.25",
+]
+dev = [
+    "pytest>=7.4",
+    "nbconvert>=7.7",
+    "ipykernel>=6.25",
+]
+
+[project.urls]
+Homepage = "https://github.com/GYQ-form/DynaST"
+Documentation = "https://dynast-4d.readthedocs.io"
+Repository = "https://github.com/GYQ-form/DynaST"
+"Bug Tracker" = "https://github.com/GYQ-form/DynaST/issues"
+
+[project.scripts]
+dynast-sim = "dynast.cli.run_sim:main"
+dynast-train = "dynast.cli.run_real:main"
+dynast-predict = "dynast.cli.dense_inference:main"
+dynast-viewer = "dynast.cli.viz_4d_app:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dynast*"]
+
+[tool.setuptools.package-data]
+"dynast.contrib.hair_follicle" = ["geometry_viewer.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::anndata.ImplicitModificationWarning",
+]

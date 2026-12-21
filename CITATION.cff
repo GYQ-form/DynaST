@@ -1,0 +1,58 @@
+cff-version: 1.2.0
+title: "DynaST: Generative four-dimensional spatial transcriptomics"
+message: "If you use DynaST in your research, please cite the paper below."
+type: software
+authors:
+  - family-names: Gong
+    given-names: Yuqiao
+    affiliation: "Shanghai Jiao Tong University"
+    orcid: "https://orcid.org/0000-0003-1457-8308"
+  - family-names: Sang
+    given-names: Yuling
+    affiliation: "Duke-NUS Medical School"
+  - family-names: Yuan
+    given-names: Xin
+    affiliation: "Shanghai Jiao Tong University"
+  - family-names: Gao
+    given-names: Ruitian
+    affiliation: "Shanghai Jiao Tong University School of Medicine"
+  - family-names: Yu
+    given-names: Zhangsheng
+    affiliation: "Shanghai Jiao Tong University"
+  - family-names: Chen
+    given-names: Jinmiao
+    affiliation: "Duke-NUS Medical School"
+repository-code: "https://github.com/GYQ-form/DynaST"
+url: "https://dynast-4d.readthedocs.io"
+license: MIT
+version: 0.1.0
+date-released: "2026-12-21"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25473831"
+    description: "Demo datasets and pretrained checkpoints for DynaST tutorials"
+keywords:
+  - spatial transcriptomics
+  - 4D reconstruction
+  - neural ODE
+  - optimal transport
+  - developmental biology
+  - functional genomics
+preferred-citation:
+  type: article
+  title: "Generative four-dimensional spatial transcriptomics reconstructs continuous tissue morphogenesis and microenvironmental dynamics"
+  authors:
+    - family-names: Gong
+      given-names: Yuqiao
+    - family-names: Sang
+      given-names: Yuling
+    - family-names: Yuan
+      given-names: Xin
+    - family-names: Gao
+      given-names: Ruitian
+    - family-names: Yu
+      given-names: Zhangsheng
+    - family-names: Chen
+      given-names: Jinmiao
+  year: 2026
+  notes: "Preprint / manuscript submitted for publication."
