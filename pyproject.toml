@@ -100,6 +100,7 @@ include = ["dynast*"]
 "dynast.contrib.hair_follicle" = ["geometry_viewer.html"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra"
 filterwarnings = [
