@@ -843,13 +843,14 @@ def compute_intracompartment_depth_quintile_profiles(
         g_idx = [gene_pos[g] for g in keep_genes]
         z_all = ad_sub.obsm["spatial_um"][:, 2]
         df_meta = ad_sub.obs[["source_hf", "source_mouse", "structure", "pt"]].copy()
+        df_meta["_row_idx"] = np.arange(ad_sub.n_obs, dtype=np.int64)
         df_meta["z"] = z_all
         df_meta = df_meta[df_meta["structure"].isin(structures)]
 
         for (struct, hf, mouse, _pt), part in df_meta.groupby(["structure", "source_hf", "source_mouse", "pt"], sort=False):
             if len(part) < min_cells:
                 continue
-            idx = part.index.to_numpy()
+            idx = part["_row_idx"].to_numpy(dtype=np.int64)
             ranks = pd.Series(part["z"].to_numpy()).rank(method="average", pct=True).to_numpy()
             qbin = np.clip((ranks * 5.0).astype(int), 0, 4)
             sub_expr = expr_all[idx][:, g_idx]

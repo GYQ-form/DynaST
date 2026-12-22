@@ -166,6 +166,16 @@ def score_programs(
     pandas.DataFrame
         Cell/bin-by-program score table of shape ``(N, n_programs)``.
     """
+    if {"component", "gene", "loading"}.issubset(loadings_df.columns) and not any(
+        c.startswith("GP") for c in loadings_df.columns
+    ):
+        tmp = loadings_df.copy()
+        tmp["gp"] = tmp["component"].astype(int).map(lambda k: f"GP{k + 1}")
+        loadings_df = (
+            tmp.pivot_table(index="gene", columns="gp", values="loading", fill_value=0.0)
+            .reindex(columns=[f"GP{i}" for i in range(1, int(tmp["component"].max()) + 2)], fill_value=0.0)
+            .reset_index()
+        )
     gene_pos = {g: i for i, g in enumerate(genes)}
     gp_cols = [c for c in loadings_df.columns if c.startswith("GP")]
     if "gene" in loadings_df.columns:
