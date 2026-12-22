@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://dynast-4d.readthedocs.io"><img src="https://img.shields.io/badge/docs-readthedocs-2563EB?logo=readthedocs&logoColor=white" alt="Documentation"></a>
+  <a href="https://github.com/GYQ-form/DynaST/actions/workflows/ci.yml"><img src="https://github.com/GYQ-form/DynaST/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/GYQ-form/DynaST/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-7C3AED" alt="Release v0.1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16A34A" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
@@ -30,8 +31,8 @@ transforms sparse, unpaired 2D or 3D spatial transcriptomics snapshots into
 - **Stage 1 — Count-based ZINB-VAE**: maps raw spatial counts onto a smooth
   latent manifold while accounting for library size, overdispersion, and dropout.
 - **Stage 2 — Domain-conditioned dual Neural ODEs**: evolves latent
-  transcriptional states ($dz/dt = f_\theta(z, t, d)$) and physical coordinates
-  ($dX/dt = v_\phi(X, t, d)$) jointly via **fused entropic optimal transport**,
+  transcriptional states ($`dz/dt = f_\theta(z, t, d)`$) and physical coordinates
+  ($`dX/dt = v_\phi(X, t, d)`$) jointly via **fused entropic optimal transport**,
   requiring **no lineage barcodes or cell-to-cell tracking**.
 
 ## Why Continuous 4D Matters
@@ -45,7 +46,7 @@ transforms sparse, unpaired 2D or 3D spatial transcriptomics snapshots into
    superficial-to-deep differentiation conveyor belts in true 3D coordinates.
 3. **Kinetic persistence & baseline-subtracted perturbation analysis** —
    separates constitutive mutant baselines from dynamic pathology
-   ($\Delta\Delta = \Delta_{\text{gap}} - \Delta_{S_0}$) and reveals how
+   ($`\Delta\Delta = \Delta_{\text{gap}} - \Delta_{S_0}`$) and reveals how
    immune CRISPR perturbations rewrite multi-day niche persistence clocks.
 
 ## Installation
@@ -117,4 +118,4 @@ Interactive notebooks backed by compact Zenodo demo archives (`dynast.datasets`)
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Yu & Chen Lab.

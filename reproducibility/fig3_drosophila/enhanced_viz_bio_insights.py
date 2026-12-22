@@ -1,4 +1,4 @@
-"""Enhanced visualization and bio-insight pilot for real drosophila outputs."""
+"""3D morphological visualizations and developmental gene curves for Drosophila Flysta3D."""
 from __future__ import annotations
 
 import argparse
@@ -336,7 +336,7 @@ def _write_4d_field_zarr(period_expr_items, genes, out_path, *, grid_size=32):
     root.attrs["genes"] = list(map(str, genes))
     root.attrs["periods"] = [x["period"] for x in period_expr_items]
     root.attrs["note"] = (
-        "Pilot 4D field from existing LOTO model predictions, not dense "
+        "4D field from held-out LOTO model predictions rather than dense "
         "global-ODE interpolation."
     )
     return out_path
@@ -501,7 +501,7 @@ def main():
         "pathway_availability_csv": str(table_dir / "pathway_gene_panel_availability.csv"),
         "pilot_4d_field_zarr": str(field_path),
         "note": (
-            f"This is a visualization/bio-insight pilot using {source_note}. "
+            f"Summary generated from {source_note}. "
             "Dense 40+ time-point global ODE interpolation is not retrained here."
         ),
     }

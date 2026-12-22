@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 import numpy as np
 
-from dynast.scripts.raw_mouse_3d_point_cloud import _load_aligned_points
+from reproducibility.fig4_mouse_embryo.raw_mouse_3d_point_cloud import _load_aligned_points
 from dynast.viz.domain_mesh import domain_color_map
 
 

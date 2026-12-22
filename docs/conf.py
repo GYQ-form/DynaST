@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 project = "DynaST"
-author = "Yuqiao Gong"
-copyright = "2026, Yuqiao Gong"
+author = "Yu & Chen Lab"
+copyright = "2026, Yu & Chen Lab"
 release = "0.1.0"
 version = "0.1.0"
 

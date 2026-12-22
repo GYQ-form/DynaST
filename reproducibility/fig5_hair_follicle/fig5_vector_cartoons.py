@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parametric vector Hair Follicle anatomical schematics (Style C, v5 larger pure-black typography) for Fig. 5j."""
+"""Vector anatomical schematics contrasting wild-type and Foxn1-KO hair follicle development for Fig. 5j."""
 from __future__ import annotations
 
 import matplotlib.pyplot as plt

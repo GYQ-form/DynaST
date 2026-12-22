@@ -312,7 +312,7 @@ def svg_set(expr, knn_idx, k_top=None, frac=0.25):
 
 
 def svg_jaccard(pred_set, true_set):
-    """Jaccard overlap |A ∩ B| / |A ∪ B| of two SVG index sets."""
+    """Jaccard overlap ``|A ∩ B| / |A ∪ B|`` of two SVG index sets."""
     if not pred_set and not true_set:
         return 1.0
     inter = len(pred_set & true_set)

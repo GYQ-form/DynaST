@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add rep1 immune-region maps to the existing SPAC NMF analysis."""
+"""Render Day 4, 7, and 10 spatial niche and immune functional region maps for SPAC-seq tumors (Fig. 6a,b)."""
 from __future__ import annotations
 
 import argparse
@@ -178,81 +178,6 @@ def plot_maps(frame: pd.DataFrame, out: Path) -> list[Path]:
     return outputs
 
 
-def write_documentation(out: Path, counts: pd.DataFrame) -> list[Path]:
-    lines = ["# rep1 ", "",
-             " 20261123a  Day 4710 rep1  niche ", "",
-             "N2N4N11",
-             "N1N7N8N12",
-             "N3N5N6N9N10 bins", "",
-             " SPAC-seq Fig. 3E/Fig. S4B  GP ", "",
-             "## ", "", "|  |  |  |", "|---|---|---|"]
-    for citation, stem, _, _, title_zh in FIGURES:
-        lines.append(f"| {citation} | {title_zh} | [PNG](figures/{stem}.png) · [SVG](figures/{stem}.svg) |")
-    lines += ["", " PNG  300 dpiSVG ", "",
-              "|  | Day 4 | Day 7 | Day 10 |", "|---|---|---|---|"]
-    for _, stem, _, _, title_zh in FIGURES:
-        base = stem.removeprefix("01_").removesuffix("_rep1")
-        links = [f"[PNG](figures/immune_regions/rep1/{base}_Day{day}.png) · [SVG](figures/immune_regions/rep1/{base}_Day{day}.svg)" for day in DAYS]
-        lines.append(f"| {title_zh} | " + " | ".join(links) + " |")
-    lines += ["", "## ", "", "|  |  | parent bins |  |", "|---|---|---:|---:|"]
-    for row in counts.itertuples():
-        lines.append(f"| Day {row.day} | {row.paper_functional_class} | {row.n_parent_bins:,} | {row.parent_fraction:.2%} |")
-    lines += ["", "Source parent bins ", "",
-              "## ", "",
-              "**Methods**  SPAC-seq  Fig. 3E  Fig. S4B  niche  rep1  bin100 parent  parents niche atlas xy ", "",
-              "**Supplementary Fig. 18 | ** arep1 Day 4710 N2N4N11N1N7N8N12N3N5N6N9N10bc bins  bin100 parent", "",
-              "**Methods (English):** Existing niches were grouped into immune activation, immune suppression and fibrosis according to SPAC-seq Fig. 3E and Fig. S4B. All labeled native bin100 parents in the Day-4, Day-7 and Day-10 rep1 spatial tables were colored at their original centroids. Sections were displayed separately with common coordinate limits and equal aspect ratios, matching the orientation of the existing niche atlas (increasing x and y). No cross-section registration, smoothing, interpolation or boundary fitting was performed.", "",
-              "**Supplementary Fig. 18 | Spatial annotation of tumor immune functional regions.** a, Immune activation (teal; N2, N4 and N11), immune suppression (rose; N1, N7, N8 and N12) and fibrosis (gray; N3, N5, N6, N9 and N10) in rep1 sections collected on Days 4, 7 and 10. b,c, Immune-activation and immune-suppression regions shown separately, with other tissue bins in gray. Each point represents one native bin100 parent, classified using the published spatial niche annotations. Dates correspond to separate sections.", "",
-              "## Source", "",
-              "[ bin ](tables/immune_region_spatial_rep1.csv) · [](tables/immune_region_coverage_rep1.csv) · [12  niche ](tables/immune_region_mapping.csv) · [](tables/manuscript_figure_index.csv)", "",
-              "```bash", "python scripts/spac_immune_region_maps_20261203b.py", "```", "",
-              " Supplementary Fig. 18a–c niche ", ""]
-    note = out / "immune_regions_rep1.md"
-    note.write_text("\n".join(lines))
-
-    index_path = out / "tables/manuscript_figure_index.csv"
-    index = pd.read_csv(index_path)
-    stems = [row[1] for row in FIGURES]
-    index = index[~index.figure_stem.isin(stems)]
-    for citation, stem, _, title, _ in FIGURES:
-        assert citation not in set(index.citation), f"Figure citation already in use: {citation}"
-    rows = [{"citation": citation, "figure_stem": stem, "description": title,
-             "source_tables": "immune_region_spatial_rep1;immune_region_mapping;immune_region_coverage_rep1",
-             "png": f"figures/{stem}.png", "svg": f"figures/{stem}.svg"}
-            for citation, stem, _, title, _ in FIGURES]
-    pd.concat([index, pd.DataFrame(rows)], ignore_index=True).to_csv(index_path, index=False)
-
-    cards = ['<section id="immune-regions-rep1"><h2>rep1 </h2>',
-             '<p> SPAC-seq N2/N4/N11N1/N7/N8/N12N3/N5/N6/N9/N10 rep1 niche atlas </p>',
-             '<p><a href="immune_regions_rep1.md">Source</a> · <a href="tables/immune_region_spatial_rep1.csv"></a> · <a href="figures/01_niche_atlas_rep1.png"> niche atlas</a></p>']
-    for citation, stem, _, _, title_zh in FIGURES:
-        cards.append(f'<h3>{escape(citation)} · {escape(title_zh)}</h3><p><a href="figures/{stem}.png">PNG</a> · <a href="figures/{stem}.svg">SVG</a></p><img loading="lazy" src="figures/{stem}.png" alt="{escape(title_zh)}">')
-    cards.append("</section>")
-    review = out / "review.html"
-    review.write_text(replace_block(review.read_text(), "\n".join(cards), before="<section>"))
-    readme = out / "README.md"
-    body = """## rep1 20261203b 
-
- rep1 Day 4710 PNG/SVG
-
-[Source](immune_regions_rep1.md) · [ PNG](figures/01_functional_regions_rep1.png) · [ PNG](figures/01_immune_activation_rep1.png) · [ PNG](figures/01_immune_suppression_rep1.png)
-
- Fig. S4B N2/N4/N11 N1/N7/N8/N12 N3/N5/N6/N9/N10Source parentsraw coordinates niche atlas  Supplementary Fig. 18a–c
-
-`python scripts/spac_immune_region_maps_20261203b.py`fourdst  SHA256  [immune_regions_rep1_manifest.json](immune_regions_rep1_manifest.json)"""
-    readme.write_text(replace_block(readme.read_text(), body))
-    return [note, index_path, review, readme]
-
-
-class Links(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.targets = []
-
-    def handle_starttag(self, tag, attrs):
-        self.targets.extend(value for key, value in attrs if key in {"href", "src"})
-
-
 def validate(out: Path, frame: pd.DataFrame, counts: pd.DataFrame, outputs: list[Path]) -> dict:
     saved = pd.read_csv(out / "tables/immune_region_spatial_rep1.csv", dtype={"bin100": str},
                         float_precision="round_trip")
@@ -278,18 +203,10 @@ def validate(out: Path, frame: pd.DataFrame, counts: pd.DataFrame, outputs: list
     for path in svgs:
         content = path.read_text()
         assert "rep2" not in content and "<image" not in content, path
-    note = (out / "immune_regions_rep1.md").read_text()
-    targets = re.findall(r"\[[^\]]*\]\(([^)]+)\)", note)
-    parser = Links()
-    supplement = (out / "review.html").read_text().split(START)[1].split(END)[0]
-    parser.feed(supplement)
-    targets.extend(parser.targets)
-    for target in targets:
-        assert (out / target).is_file(), target
     return {"status": "passed", "replicate": "rep1", "all_source_parents_retained": True,
             "coordinate_and_niche_identity_verified": True, "classes_exhaustive_and_disjoint": True,
             "n_parent_bins": len(frame), "n_parent_bins_by_day": frame.groupby("day").size().to_dict(),
-            "n_png": len(pngs), "n_vector_svg": len(svgs), "n_verified_local_links": len(targets)}
+            "n_png": len(pngs), "n_vector_svg": len(svgs)}
 
 
 def main() -> None:
@@ -313,7 +230,6 @@ def main() -> None:
         data.to_csv(path, index=False)
         outputs.append(path)
     outputs += plot_maps(frame, out)
-    outputs += write_documentation(out, counts)
     checks = validate(out, frame, counts, outputs)
     def record(path: Path) -> dict:
         return {"path": str(path.resolve().relative_to(repo_root().resolve())), "sha256": sha(path)}

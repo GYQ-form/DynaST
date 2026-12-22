@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from dynast.scripts.raw_mouse_3d_point_cloud import (
+from reproducibility.fig4_mouse_embryo.raw_mouse_3d_point_cloud import (
     _load_aligned_points,
     render_raw_mouse_3d_point_cloud,
 )

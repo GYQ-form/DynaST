@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate v2 representative guide-case trajectories (strong multi-day shifts)."""
+"""Plot representative CRISPR guide-niche trajectories and half-amplitude active persistence windows (Fig. 6e-g)."""
 from __future__ import annotations
 
 import json
@@ -148,7 +148,7 @@ def main() -> None:
         tables / "representative_guide_curves_normalized_v2.csv", index=False
     )
 
-    fig.suptitle("Guide-associated program trajectories & half-amplitude activation windows (v2)", fontsize=15.5, y=0.99)
+    fig.suptitle("Guide-associated program trajectories & half-amplitude activation windows", fontsize=15.5, y=0.99)
     fig.legend(
         handles=[
             Line2D([], [], color="#333333", lw=2, label="NTC"),
@@ -168,7 +168,7 @@ def main() -> None:
     for ext in ("png", "svg"):
         fig.savefig(fig_dir / f"08_guide_cases_normalized_v2.{ext}", dpi=180, bbox_inches="tight")
     plt.close(fig)
-    print("Saved 08_guide_cases_normalized_v2.{png,svg} and v2 tables.")
+    print("Saved representative guide-case figures and summary tables.")
 
 
 if __name__ == "__main__":

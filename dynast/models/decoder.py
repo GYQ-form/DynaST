@@ -42,9 +42,10 @@ def zinb_log_prob(x, mu, theta, pi_logit):
     """Zero-inflated NB log-likelihood. pi_logit: logit of the zero-inflation prob.
 
     Standard (scVI) numerically-stable form. Let s = softplus.
-      x == 0 : logaddexp(pi_logit, nb_zero) - softplus(pi_logit)
-      x  > 0 : -softplus(pi_logit) + nb_log_prob(x)
-    where nb_zero = NB log-prob evaluated at 0.
+    - ``x == 0``: ``logaddexp(pi_logit, nb_zero) - softplus(pi_logit)``
+    - ``x > 0``: ``-softplus(pi_logit) + nb_log_prob(x)``
+
+    where ``nb_zero`` is the NB log-probability evaluated at 0.
     """
     theta = theta + _EPS
     log_theta_mu = torch.log(theta + mu + _EPS)

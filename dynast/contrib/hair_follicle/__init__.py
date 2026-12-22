@@ -1,9 +1,8 @@
-"""Clean, parameterized tutorial & analysis API for 3D hair follicle organogenesis.
+"""3D hair follicle organogenesis modeling and trajectory analysis utilities.
 
-Ports the essential data-preparation, Stage-1 VAE, Stage-2 dual Neural ODE,
-dense 4D reconstruction, four-wave cascade, and intra-compartmental depth-quintile
-conveyor-belt helpers from the discovery pipeline without hard-coded GPU pins,
-server paths, or mandatory cryptographic plan-file assertions.
+Provides data preparation, Stage-1 ZINB-VAE pretraining, Stage-2 compartment-conditioned
+dual Neural ODE integration, four-wave cascade profiling, and intra-compartmental
+axial depth-quintile analysis for volumetric single-cell spatial transcriptomics.
 """
 from __future__ import annotations
 

@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import dynast.scripts.dense_3d_point_atlas as atlas_module
+import dynast.cli.dense_3d_point_atlas as atlas_module
 from dynast.cli.dense_3d_point_atlas import (
     _clip_grid_segments_by_3d_occupancy,
     _domain_exclusion_mask,

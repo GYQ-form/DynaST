@@ -2,7 +2,7 @@
 set -euo pipefail
 
 phase=${1:-all}
-case "$phase" in all|prepare|fit|predict|readouts|analyze|report) ;; *) echo 'Usage: run_hair_follicle_v2.sh [all|prepare|fit|predict|readouts|analyze|report]' >&2; exit 2 ;; esac
+case "$phase" in all|prepare|fit|predict|readouts|analyze|report) ;; *) echo 'Usage: run_hair_follicle.sh [all|prepare|fit|predict|readouts|analyze|report]' >&2; exit 2 ;; esac
 python_bin=${DYNAST_PYTHON:-python}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$repo"
@@ -11,7 +11,7 @@ module=dynast.contrib.hair_follicle
 if ! "$python_bin" -c 'import mpmath' >/dev/null 2>&1; then
   archive=$("$python_bin" -c 'from dynast.utils import data_dir; print(data_dir("real", "hair_follicle_organogenesis", "derived", create=False))')
   wheel=$(find "$archive" -path '*/wheels/mpmath-1.3.0-py3-none-any.whl' -print -quit)
-  [[ -n "$wheel" ]] || { echo 'Missing mpmath: install it using the fourdst environment interpreter.' >&2; exit 1; }
+  [[ -n "$wheel" ]] || { echo 'Missing mpmath: install it using the Python environment.' >&2; exit 1; }
   export PYTHONPATH="$wheel:$PYTHONPATH"
 fi
 log_root=$("$python_bin" -c "from ${module}.data import LOG; print(LOG)")
@@ -24,11 +24,11 @@ stage() { [[ "$phase" == all || "$phase" == "$1" ]]; }
 paired() {
   local task=$1 status=0 left right
   if [[ "$task" == vae ]]; then
-    CUDA_VISIBLE_DEVICES=2 run vae WT pooled > "$trace/vae_2.log" 2>&1 & left=$!
-    CUDA_VISIBLE_DEVICES=3 run vae KO > "$trace/vae_3.log" 2>&1 & right=$!
+    CUDA_VISIBLE_DEVICES="${GPU_LEFT:-0}" run vae WT pooled > "$trace/vae_2.log" 2>&1 & left=$!
+    CUDA_VISIBLE_DEVICES="${GPU_RIGHT:-1}" run vae KO > "$trace/vae_3.log" 2>&1 & right=$!
   else
-    CUDA_VISIBLE_DEVICES=2 run "$task" WT:WT:cell pooled:WT:cell WT:WT:domain > "$trace/${task}_2.log" 2>&1 & left=$!
-    CUDA_VISIBLE_DEVICES=3 run "$task" KO:KO:cell pooled:KO:cell > "$trace/${task}_3.log" 2>&1 & right=$!
+    CUDA_VISIBLE_DEVICES="${GPU_LEFT:-0}" run "$task" WT:WT:cell pooled:WT:cell WT:WT:domain > "$trace/${task}_2.log" 2>&1 & left=$!
+    CUDA_VISIBLE_DEVICES="${GPU_RIGHT:-1}" run "$task" KO:KO:cell pooled:KO:cell > "$trace/${task}_3.log" 2>&1 & right=$!
   fi
   wait "$left" || status=1; wait "$right" || status=1
   [[ "$status" == 0 ]] || { echo "Failed: $task; see $trace" >&2; return 1; }

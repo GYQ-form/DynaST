@@ -6,6 +6,7 @@
 core
 datasets
 models_losses
+data_eval
 analysis
 contrib
 cli

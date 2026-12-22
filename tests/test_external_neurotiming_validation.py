@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from dynast.scripts.external_neurotiming_validation import (
+from reproducibility.fig4_mouse_embryo.external_neurotiming_validation import (
     _extract_gene_values,
     half_rise_age,
     parse_author_day,

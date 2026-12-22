@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from dynast.data.h5ad_io import write_adata
-import dynast.scripts.filter_dense_predictions as filter_module
+import dynast.cli.filter_dense_predictions as filter_module
 from dynast.cli.filter_dense_predictions import (
     filter_dense_predictions,
     parse_exclude_at,

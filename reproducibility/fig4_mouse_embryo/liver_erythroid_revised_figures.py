@@ -1,4 +1,4 @@
-"""Revised liver figures: six-gene globin curves and single-representative maturation."""
+"""Fetal-liver six-gene globin crossover and erythroid maturation trajectory figures."""
 from __future__ import annotations
 
 import argparse

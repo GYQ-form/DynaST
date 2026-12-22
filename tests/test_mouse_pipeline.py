@@ -11,7 +11,7 @@ from dynast.data.align_mouse_embryo import (
 from dynast.data import real_mouse
 from dynast.eval.shell_clip import build_shell, clip_to_shell
 from dynast.cli.dense_inference import _raw_to_normalized_time
-from dynast.scripts.mouse_bio_insights import (
+from reproducibility.fig4_mouse_embryo.mouse_bio_insights import (
     _best_lag_correlation,
     _interdomain_timing_table,
     _lognorm_linear_baseline,

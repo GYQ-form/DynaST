@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 
-from dynast.scripts.raw_mouse_2d_slices import (
+from reproducibility.fig4_mouse_embryo.raw_mouse_2d_slices import (
     _load_aligned_slices,
     render_raw_mouse_2d_slices,
 )

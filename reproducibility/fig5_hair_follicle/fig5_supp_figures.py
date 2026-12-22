@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""Generate streamlined Supplementary Figures 12-16 (v5) for 4D hair follicle organogenesis.
+"""Generate Supplementary Figures 12-16 for 4D hair follicle organogenesis.
 
-Revision v5 (2026-12-20):
-- SuppFig12 (Morphology & 3D Landmarks): Adds organ-normalized relative error (% of follicle length Q98(Z))
-  alongside absolute MAE (um) in Panel c, and annotates the single isolated G4 KO follicle (n = 1) in the
-  right-hand downward axial growth plot.
-- SuppFig13 (224-gene sub-compartmental axial polarity & 20-um slab radial audit): Larger pure-black text.
-- SuppFig14 (Complete 224-gene continuous developmental cascade): Removes former panels b and c.
-- SuppFig15 (Per-mouse cohort support, strict 3v3 census & inclusion-threshold sensitivity): Larger pure-black text.
-- SuppFig16 (Single-cell G3 Jag1/Aqp3 co-detection [a] & extended continuous trajectories [b]): Removes former panel a.
-- Former SuppFig17 (length/speed/coupling audit) is removed per manuscript revision.
+Figures:
+  - Supplementary Fig. 12: Continuous 4D morphological reconstruction and 3D landmark errors
+  - Supplementary Fig. 13: 224-gene sub-compartmental axial polarity and 20-um slab radial nesting
+  - Supplementary Fig. 14: Complete 224-gene continuous 83-frame developmental cascade
+  - Supplementary Fig. 15: Per-mouse follicle cohort census and inclusion-threshold sensitivity
+  - Supplementary Fig. 16: Single-cell G3 Jag1/Aqp3 co-detection and extended trajectories
 """
 from __future__ import annotations
 
@@ -305,7 +302,7 @@ def draw_supp13(data: dict) -> list[str]:
 
 
 def draw_supp14(data: dict) -> list[str]:
-    """Supplementary Fig. 14: Complete 224-gene continuous 83-frame developmental cascade paired with unseen WT profiles (former b,c removed)."""
+    """Supplementary Fig. 14: Complete 224-gene continuous 83-frame developmental cascade paired with unseen WT profiles."""
     fig = plt.figure(figsize=(12.2, 6.4), dpi=320)
     gs = gridspec.GridSpec(1, 2, figure=fig, width_ratios=[1.55, 0.72], wspace=0.14)
     ax_a1 = fig.add_subplot(gs[0])
@@ -423,7 +420,7 @@ def draw_supp15(data: dict) -> list[str]:
 
 
 def draw_supp16(data: dict) -> list[str]:
-    """Supplementary Fig. 16: Single-cell G3 Jag1/Aqp3 co-detection breakdown (a) and extended smooth trajectories (b); former panel a removed."""
+    """Supplementary Fig. 16: Single-cell G3 Jag1/Aqp3 co-detection breakdown (a) and extended smooth trajectories (b)."""
     fig = plt.figure(figsize=(17.6, 5.4), dpi=320)
     outer = gridspec.GridSpec(1, 2, figure=fig, width_ratios=[0.90, 2.55], wspace=0.22)
 
@@ -514,7 +511,7 @@ def draw_supp16(data: dict) -> list[str]:
 def main() -> None:
     core.set_pub_style()
     data = core.load_all_data()
-    print("Rendering streamlined Supplementary Figures 12-16 (v5)...", flush=True)
+    print("Rendering Supplementary Figures 12-16...", flush=True)
     draw_supp12(data)
     draw_supp13(data)
     draw_supp14(data)

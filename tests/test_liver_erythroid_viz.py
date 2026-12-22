@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dynast.scripts.liver_erythroid_viz import (
+from reproducibility.fig4_mouse_embryo.liver_erythroid_viz import (
     ADULT_GLOBINS,
     EMBRYONIC_GLOBINS,
     ERYTHROID_STAGES,

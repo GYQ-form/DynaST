@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Run and visualise the 20260819a SPAC-seq NMF-loading reanalysis.
-
-The script keeps the 20260816b checkpoints immutable, projects the complete
-NMF loading matrix onto each checkpoint's exact 2,000-gene decoder panel, and
-then runs dense and guide-conditioned inference with those weights.  Figures
-are descriptive timing summaries; they do not imply a causal immune cascade.
-"""
+"""Project NMF program loadings onto decoder gene panels and run dense & guide-conditioned SPAC-seq inference."""
 from __future__ import annotations
 
 import argparse
@@ -144,7 +138,7 @@ def run_guides(panel_paths: dict[str, Path], device: str) -> Path:
              "--replicate", "rep1", "--domain-scheme", "niche", "--state-mode", "cell",
              "--guide-stratified", "--guide-floor", "800", "--min-bins", "30",
              "--n-splits", "0", "--dyn-epochs", "100", "--n-times", "61",
-             "--seed", "20260816", "--device", device], gpu="6")
+             "--seed", "20260816", "--device", device], gpu=os.environ.get("CUDA_VISIBLE_DEVICES", "0"))
     return out
 
 

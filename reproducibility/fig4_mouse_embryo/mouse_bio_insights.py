@@ -15,7 +15,7 @@ import pandas as pd
 from scipy import sparse as sp
 
 from dynast.data.h5ad_io import SOURCE_OBS_KEY
-from dynast.scripts.build_mouse_priors import FORCED_GENES
+from reproducibility.fig4_mouse_embryo.build_mouse_priors import FORCED_GENES
 
 
 ORGAN_CASE_GENES = {

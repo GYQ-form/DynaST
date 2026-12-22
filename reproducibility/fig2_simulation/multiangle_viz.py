@@ -18,7 +18,7 @@ from matplotlib.colors import Normalize
 from matplotlib.lines import Line2D
 import numpy as np
 
-from dynast.scripts.sim_loto_static_viz import _coords3, _set_equal_axes
+from reproducibility.fig2_simulation.loto_static_viz import _coords3, _set_equal_axes
 from dynast.utils.expression import normalize_log1p
 
 

@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from dynast.scripts.mouse_case_study_viz import (
+from reproducibility.fig4_mouse_embryo.mouse_case_study_viz import (
     BRAIN_GENES,
     DEFAULT_GIF_DURATION,
     LIVER_HEMATOPOIETIC_MARKERS,
@@ -32,7 +32,7 @@ def test_batch_gene_animations_forwards_faster_duration(
         return []
 
     monkeypatch.setattr(
-        "dynast.scripts.mouse_case_study_viz.write_dense_time_animations",
+        "reproducibility.fig4_mouse_embryo.mouse_case_study_viz.write_dense_time_animations",
         fake_write_dense_time_animations)
 
     batch_gene_animations("dense", tmp_path)
@@ -57,7 +57,7 @@ def test_batch_gene_animations_supports_middle_slice_projection(
         return []
 
     monkeypatch.setattr(
-        "dynast.scripts.mouse_case_study_viz.write_dense_time_animations",
+        "reproducibility.fig4_mouse_embryo.mouse_case_study_viz.write_dense_time_animations",
         fake_write_dense_time_animations)
 
     batch_gene_animations("dense", tmp_path, projection="mid",

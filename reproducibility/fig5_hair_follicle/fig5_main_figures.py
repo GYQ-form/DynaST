@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Generate publication-grade Figure 5 (a-j, v5) for 4D hair follicle organogenesis.
+"""Generate Figure 5 panels (a-j) for 4D hair follicle organogenesis.
 
-Revision v5 (2026-12-20):
-1. Matches the 10-panel (a-j) numbering and clean title-free panel style of the user's edited manuscript:
-   - a: Sparse-anchor experimental design timeline + 9-stage 3D orthographic follicle reconstructions + legend
-   - b: Unseen G3 (r, Z) anatomical compartment map
-   - c: Same-20-um-slab concentric radial order in unseen G3 and G4
-   - d: Continuous 83-frame DynaST four-wave cascade waterfall heatmap (Waves I-IV)
-   - e: Unseen-window 224-gene temporal centroid scatter (t_CoM)
-   - f: Longitudinal hair-follicle 3D conveyor schematic + shallow-to-deep axial crossover curves (Q1-Q5)
-   - g: 224-gene axial polarity validation bar chart + two-column axial conveyor gradient heatmaps
-   - h: Forecasting unseen Foxn1-KO divergence across 816 strict 3v3 mouse-separated events in G1-G3
-   - i: Baseline subtraction (DeltaDelta = Delta_gap - Delta_S0) dot plot
-   - j: Three-group nascent Hair shaft continuous trajectories + multi-scale pure-vector follicle schematics
-2. Enlarges typography across all panels for effortless page-scale readability and uses pure black (#000000)
-   for all axes, ticks, axis labels, and text annotations.
+Panels:
+  a: Sparse-anchor split timeline and 3D orthographic follicle reconstructions
+  b: Unseen G3 axial-radial (r, Z) compartment coordinate map
+  c: Deep-half 20-um axial-slab concentric radial ordering in unseen G3 and G4
+  d: Continuous 83-frame four-wave transcriptional cascade (Waves I-IV)
+  e: Held-out 224-gene temporal centroid comparison (t_CoM)
+  f: Longitudinal 3D differentiation conveyor schematic and Q1-Q5 axial crossover profiles
+  g: Genome-wide axial polarity correlations and shallow-vs-deep gradient heatmaps
+  h: Unseen G1-G3 Foxn1-KO minus WT compartment-expression forecast
+  i: Baseline-subtracted developmental contrast deconvolution (DeltaDelta)
+  j: Three-stage Foxn1-KO nascent hair-shaft trajectories and anatomical schematics
 """
 from __future__ import annotations
 
@@ -1234,7 +1231,7 @@ def generate_individual_panels(data: dict) -> dict[str, list[str]]:
 def main() -> None:
     set_pub_style()
     data = load_all_data()
-    print("Rendering Main Figure 5 (a-j, v5 larger black typography)...", flush=True)
+    print("Rendering Figure 5 panels (a-j)...", flush=True)
     outputs = generate_main_figure(data)
     print("Rendering standalone panels 01_Fig5a..10_Fig5j...", flush=True)
     outputs.update(generate_individual_panels(data))

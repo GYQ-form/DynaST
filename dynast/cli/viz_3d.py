@@ -18,9 +18,9 @@ with --npz (uses dynast.data.h5ad_io), or up front with::
     python -m dynast.data.h5ad_io  # see npz_to_h5ad
 
 Run:
-    CUDA_VISIBLE_DEVICES= python -m dynast.scripts.viz_3d \
+    CUDA_VISIBLE_DEVICES= python -m dynast.cli.viz_3d \
         --h5ad data/real/drosophila/results/<stem>/loto_prediction.h5ad --port 8060
-    CUDA_VISIBLE_DEVICES= python -m dynast.scripts.viz_3d \
+    CUDA_VISIBLE_DEVICES= python -m dynast.cli.viz_3d \
         --h5ad data/real/drosophila/raw/L1_a_count_normal_stereoseq.h5ad \
         --annotation annotation --port 8060
 """

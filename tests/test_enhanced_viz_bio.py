@@ -16,7 +16,7 @@ from dynast.viz.slice_view import build_slices_fig
 from dynast.viz.volume_render import build_volume_fig
 from dynast.viz.volume_render import voxelize
 from dynast.cli import dense_domain_animation
-from dynast.scripts import viz_4d_app
+from dynast.cli import viz_4d_app
 
 
 def test_voxelize_expression_grid_shape_and_finite():

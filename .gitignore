@@ -25,12 +25,12 @@ docs/_build/
 docs/api/generated/
 
 # Local data / results / checkpoints
-data/
-results/
-dynast_results/
-experiment/
-runs/
-wandb/
+/data/
+/results/
+/dynast_results/
+/experiment/
+/runs/
+/wandb/
 *.h5ad
 *.pt
 *.ckpt

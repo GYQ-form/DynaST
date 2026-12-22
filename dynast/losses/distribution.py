@@ -97,7 +97,7 @@ def morans_i(expr, knn_idx):
     """Mean Moran's I across genes for spatial-structure consistency.
 
     expr [N,G], knn_idx [N,k] (binary adjacency via KNN). Returns scalar
-    (mean over genes). Used as |I_pred - I_true| in the loss.
+    (mean over genes). Used as ``|I_pred - I_true|`` in the loss.
     """
     N, G = expr.shape
     x = expr - expr.mean(0, keepdim=True)

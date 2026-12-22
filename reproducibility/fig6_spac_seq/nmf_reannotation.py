@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reannotate the six original SPAC NMF components and audit their dynamics."""
+"""Compute pathway enrichment and half-amplitude persistence windows for the six SPAC-seq NMF programs (Fig. 6c,d)."""
 from __future__ import annotations
 
 import argparse
@@ -732,32 +732,10 @@ def plots():
                loc="upper center",bbox_to_anchor=(.5,.965),ncol=2,frameon=False)
     fig.tight_layout(rect=(0,.02,1,.96),h_pad=4);figure(fig,"08_guide_cases_normalized")
 
-    # Remove superseded presentations so the review cannot show conflicting styles.
-    for stem in ("03_focal_activity_windows","08_guide_cases_raw_scale",
-                 "03_all_niches_activation_windows_q80","07_guide_q80_duration",
-                 "07_guide_q80_duration_all","07_guide_shared_duration","07_guide_shared_duration_all"):
-        for ext in ("png","svg"): (OUT/"figures"/f"{stem}.{ext}").unlink(missing_ok=True)
-    legacy_windows=OUT/"figures/activation_windows/q80"
-    if legacy_windows.exists():
-        for ext in ("png","svg"):
-            for path in legacy_windows.glob(f"niche_N*.{ext}"): path.unlink()
-        if not any(legacy_windows.iterdir()): legacy_windows.rmdir()
-    (tables/"guide_eligible_events.csv").unlink(missing_ok=True)
-
-    from html import escape
-    figure_index=manuscript_figure_index()
-    figure_index["png"]=figure_index.figure_stem.map(lambda x:f"figures/{x}.png")
-    figure_index["svg"]=figure_index.figure_stem.map(lambda x:f"figures/{x}.svg")
-    save(figure_index,"manuscript_figure_index")
-    cards=[]
-    for row in figure_index.itertuples():
-        title=f"{row.citation} | {row.description}"
-        cards.append(f'<section><h2>{escape(title)}</h2><a href="{row.svg}">SVG</a> · <a href="{row.png}">PNG</a><img loading="lazy" src="{row.png}" alt="{escape(title)}"></section>')
-    niche_key=annotations[["paper_niche","niche_name_zh","niche_label","paper_functional_class"]].rename(
-        columns={"paper_niche":"Niche","niche_name_zh":" ","niche_label":" ",
-                 "paper_functional_class":""}).to_html(index=False,escape=True,border=0)
-    (OUT/"review.html").write_text('<!doctype html><html lang="zh"><meta charset="utf-8"><title>SPAC-seq gene-program dynamics</title><style>body{font:16px system-ui;margin:35px auto;max-width:1500px;color:#223}img{max-width:100%}section{margin:35px 0;border-top:1px solid #ddd}h1{font-size:26px}h2{font-size:19px}td,th{padding:6px 14px;text-align:left;border-bottom:1px solid #ddd}</style><h1> </h1><p>  guide/NTC  normalized  0–1 Activation windows   niche   GP normalized  ≥0.5 Guide  </p><p><a href="tables/manuscript_figure_index.csv"> </a> · <a href="tables/guide_all_events_summary.csv">  guide  </a> · <a href="tables/niche_program_context.csv">  niche  </a></p><h2>Niche  </h2><p>  SPAC-seq   Fig. 3E   Fig. S4B  GP  </p>'+niche_key+''.join(cards)+'</html>')
-
+    figure_index = manuscript_figure_index()
+    figure_index["png"] = figure_index.figure_stem.map(lambda x: f"figures/{x}.png")
+    figure_index["svg"] = figure_index.figure_stem.map(lambda x: f"figures/{x}.svg")
+    save(figure_index, "manuscript_figure_index")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

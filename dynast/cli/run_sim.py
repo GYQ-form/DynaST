@@ -109,7 +109,7 @@ SETTINGS = {
         rand_domain_dynamics=True, dynamics_type="nonlinear",
         T=6, G=200, n_domains=4, d_true=6, n_cells_per_t=1500,
         dropout_rate=0.25, pulse_amp=0.5, pulse_freq=0.9, dyn_scale=0.45),
-    # decoder-generated, unified latent dynamics family for 20260707b:
+    # Decoder-generated unified latent dynamics preset:
     # all domains share the same A and dynamics_type; domain differences come
     # only from different initial latent states z0.
     "dgu_rot": dict(
@@ -187,7 +187,7 @@ SETTINGS["corr_sine_rot"] = {
     "omega": 0.25,
 }
 
-# Regression guard for the 20260709a preset migrated into the generated grid.
+# Regression guard for the standard simulation grid preset.
 assert SETTINGS["corr_sine_shear"] == {
     "gen_mode": "decoder", "per_domain_A": False,
     "rand_domain_dynamics": False, "cell_correspondence": True,

@@ -1,4 +1,4 @@
-"""Shared timing helpers for the 20260810b SPAC story figures."""
+"""Half-amplitude persistence and peak-timing utilities for SPAC-seq trajectories."""
 from __future__ import annotations
 
 from pathlib import Path

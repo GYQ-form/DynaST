@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from dynast.scripts.sim_corr_multiangle_viz import (
+from reproducibility.fig2_simulation.multiangle_viz import (
     _quantile_limits,
     _shared_timeseries_limits,
     _timeseries_coord_reference,
