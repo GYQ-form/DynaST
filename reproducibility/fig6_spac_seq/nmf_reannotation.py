@@ -42,9 +42,6 @@ NAMES = {
 }
 COLORS = dict(zip(IDS, ["#2378B5", "#CDA349", "#AE4388", "#738F42", "#CC7766", "#805AA4"]))
 FOCAL = ["GP1", "GP3", "GP6"]
-NICHE_ZH = [" ", " ", " ", " ",
-            "", "", "", "",
-            "", "", "", ""]
 NICHE_CLASSES = {
     "Immune activation": {1, 3, 10},
     "Immune suppression": {0, 6, 7, 11},
@@ -492,7 +489,6 @@ def niche_context_tables(metrics):
     INPUTS.add(BASE/"20260810b-spac-spatial-domain-control/NICHE_DOMAIN_FUNCTION_INTERPRETATION.md")
     annotations=pd.DataFrame([
         {"niche_id":n,"paper_niche":f"N{n+1}","niche_label":niche_label(n),
-         "niche_name_zh":NICHE_ZH[n],
          "paper_functional_class":next(k for k,v in NICHE_CLASSES.items() if n in v),
          "annotation_source":"SPAC-seq Fig. 3E; Fig. S4B; Niche assignment Methods"}
         for n in range(12)
