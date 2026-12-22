@@ -1,8 +1,12 @@
 # Core API (`dynast.DynaST`)
 
 ```{eval-rst}
-.. automodule:: dynast.api
+.. autoclass:: dynast.api.DynaST
    :members:
-   :undoc-members:
+   :show-inheritance:
+
+.. autoclass:: dynast.api.DynaSTConfig
+   :no-members:
+   :no-undoc-members:
    :show-inheritance:
 ```

@@ -44,6 +44,11 @@ class DatasetSpec:
         Primary literature citation for the dataset.
     expected_files : tuple[str, ...]
         Relative file paths verified after extraction.
+
+    Attributes
+    ----------
+    url : str
+        Direct Zenodo file-download URL constructed from :attr:`archive`.
     """
 
     key: str

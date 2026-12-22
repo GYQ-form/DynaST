@@ -1,4 +1,10 @@
-"""Synthetic 4D spatial transcriptomics generator with closed-form ground truth."""
+"""Synthetic 4D spatial transcriptomics generator with closed-form ground truth.
+
+Generates multi-snapshot 2D or 3D spatial transcriptomics time series combining
+non-affine coordinate flows (rotation, shear, axial 3D twist, anisotropic
+pulsation, and domain-specific deformations) with linear or nonlinear latent
+gene-regulatory ODEs and Zero-Inflated Negative Binomial (ZINB) count noise.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,7 +21,99 @@ except Exception:  # pragma: no cover - anndata may be absent at import time
 
 @dataclass
 class SimConfig:
-    """Configuration dataclass specifying geometry, latent dynamics, and ZINB noise parameters for :func:`simulate_4d_st`."""
+    r"""Configuration dataclass specifying geometry, latent dynamics, and ZINB count parameters for :func:`simulate_4d_st`.
+
+    Parameters
+    ----------
+    n_cells_per_t : int, default=1500
+        Number of cells sampled independently at each snapshot (or shared across
+        time when ``cell_correspondence=True``).
+    T : int, default=6
+        Number of discrete observed snapshots in the simulated time series.
+    G : int, default=60
+        Total number of simulated genes.
+    d_true : int, default=4
+        Dimensionality of the ground-truth latent regulatory state :math:`\mathbf{z}^*(t)`.
+    C : int, default=3
+        Spatial coordinate dimensionality (``2`` for 2D slices or ``3`` for 3D volumes).
+    n_domains : int, default=4
+        Number of anatomical domains initialized as Gaussian spatial blobs at :math:`t_0`.
+    dynamics_type : {"linear_ode", "nonlinear", "static", "nl_cubic", "nl_vdp", "nl_sine"}, default="linear_ode"
+        Ground-truth latent regulatory ODE family governing :math:`\mathrm{d}\mathbf{z}^*/\mathrm{d}t`.
+    dyn_scale : float, default=0.35
+        Spectral magnitude multiplier scaling the ground-truth latent generator matrix.
+    nl_forcing_amp : float, default=0.6
+        Amplitude of explicit sinusoidal time forcing when ``dynamics_type="nl_sine"``.
+    nl_forcing_freq : float, default=0.9
+        Angular frequency (radians per unit time) of explicit sinusoidal forcing.
+    nl_cubic_s : float, default=0.5
+        Cubic bistable restoring strength when ``dynamics_type="nl_cubic"``.
+    nl_vdp_mu : float, default=0.6
+        Relaxation-oscillation stiffness parameter :math:`\mu` when ``dynamics_type="nl_vdp"``.
+    cell_correspondence : bool, default=False
+        If ``True``, propagate the exact :math:`t_0` cell set across all snapshots;
+        if ``False``, resample an independent unpaired cell cohort at every snapshot.
+    spatial_expr_mode : {"none", "gradient", "radial"}, default="none"
+        Optional intra-domain continuous spatial offset added to cell latent states.
+    spatial_grad_scale : float, default=1.5
+        Magnitude of intra-domain spatial expression gradients when ``spatial_expr_mode != "none"``.
+    flow_type : {"identity", "rotation+growth", "shear+growth", "twist+growth", "pulsation"}, default="rotation+growth"
+        Global 2D/3D morphogenetic coordinate deformation law when ``domain_flows`` is empty.
+    domain_flows : list[str], default=[]
+        Optional per-domain list of deformation laws (length ``n_domains``) deformed
+        about a shared global tissue center, overriding ``flow_type``.
+    omega : float, default=0.25
+        Planar angular rotation velocity (radians per unit time) for ``"rotation+growth"``.
+    growth : float, default=0.12
+        Isotropic tissue expansion rate per unit time.
+    shear_rate : float, default=0.10
+        Simple planar shear rate per unit time for ``"shear+growth"``.
+    twist_rate : float, default=0.08
+        Axial :math:`z`-dependent torsion rate (radians per unit-:math:`z` per unit time) for ``"twist+growth"``.
+    pulse_amp : float, default=0.5
+        Base non-monotone anisotropic expansion-contraction amplitude for ``"pulsation"``.
+    pulse_freq : float, default=0.9
+        Angular frequency (radians per unit time) of non-monotone pulsation.
+    base_scale : float, default=2.0
+        Baseline log-expression scale prior to ZINB count sampling.
+    cell_noise : float, default=0.15
+        Standard deviation of per-cell Gaussian latent variation around domain trajectories.
+    nb_theta : float, default=5.0
+        Negative Binomial inverse-overdispersion (shape) parameter :math:`\theta`
+        (larger values yield closer-to-Poisson counts).
+    dropout_rate : float, default=0.15
+        Zero-inflation technical dropout probability :math:`\pi \in [0, 1)`.
+    domain_blob_std : float, default=6.0
+        Initial spatial Gaussian standard deviation of each anatomical domain at :math:`t_0`.
+    domain_span : float, default=80.0
+        Spatial bounding span across which initial domain centroids are arranged at :math:`t_0`.
+    direct_zinb : bool, default=False
+        Legacy alias setting ``gen_mode="direct_zinb"`` during initialization.
+    gen_mode : {"wstar", "direct_zinb", "decoder"}, default="wstar"
+        Generative mapping from latent states to clean gene rates (linear ``"wstar"``
+        loading matrix, per-domain ``"direct_zinb"`` profiles, or random MLP ``"decoder"``).
+    per_domain_A : bool, default=False
+        If ``True``, sample an independent latent ODE generator matrix :math:`\mathbf{A}_d` per domain.
+    dec_hidden : int, default=256
+        Hidden width of the ground-truth MLP generator when ``gen_mode="decoder"``.
+    dec_depth : int, default=2
+        Number of hidden layers in the ground-truth MLP generator when ``gen_mode="decoder"``.
+    dec_mu_bias : float, default=1.0
+        Log-rate intercept added before softplus/exponential activation when ``gen_mode="decoder"``.
+    dec_seed : int, default=0
+        Random seed controlling ground-truth MLP decoder weights when ``gen_mode="decoder"``.
+    rand_domain_flows : bool, default=False
+        If ``True``, randomly assign heterogeneous coordinate flow laws across domains.
+    domain_dynamics : list[str], default=[]
+        Optional per-domain list of latent ODE integration laws (length ``n_domains``),
+        overriding ``dynamics_type``.
+    rand_domain_dynamics : bool, default=False
+        If ``True``, randomly mix linear and nonlinear latent dynamics across domains.
+    seed : int, default=0
+        Master random seed for reproducible geometry, regulatory dynamics, and count sampling.
+    time_points : list[float], default=[]
+        Explicit snapshot timestamps of length ``T``; defaults to ``[0, 1, ..., T - 1]`` when empty.
+    """
     n_cells_per_t: int = 1500
     T: int = 6                       # number of time points (0..T-1)
     G: int = 60                      # number of genes
@@ -316,21 +414,25 @@ _CANDIDATE_FLOWS = ["rotation+growth", "shear+growth", "twist+growth", "pulsatio
 # Main driver
 # --------------------------------------------------------------------------- #
 def simulate_4d_st(cfg: SimConfig | None = None, **kwargs):
-    """Simulate an ordered list of ``T`` ``AnnData`` snapshots with known 4D ground truth.
+    """Simulate an ordered list of ``T`` ``AnnData`` snapshots with closed-form 4D ground truth.
 
     Parameters
     ----------
     cfg : SimConfig, optional
-        Simulation configuration; keyword arguments override fields of ``SimConfig``
-        when ``cfg`` is omitted.
+        Structured simulation configuration dataclass. When ``None``, a fresh
+        :class:`SimConfig` is instantiated from ``**kwargs``.
     **kwargs : Any
-        Field overrides forwarded to :class:`SimConfig` when ``cfg`` is ``None``.
+        Keyword overrides matching any field of :class:`SimConfig` (used when
+        ``cfg`` is ``None``).
 
     Returns
     -------
     list[anndata.AnnData]
-        Sequence of ``T`` spatial snapshots with ZINB raw counts in ``.X``, clean
-        rates in ``.layers["mu_true"]``, and 3D/2D coordinates in ``.obsm["spatial"]``.
+        Time-ordered list of ``T`` spatial snapshots containing raw ZINB integer
+        counts in ``.X``, noise-free expected expression rates in ``.layers["mu_true"]``,
+        2D/3D coordinates in ``.obsm["spatial"]``, instantaneous ground-truth
+        velocities in ``.obsm["velocity_true"]``, latent states in ``.obsm["z_true"]``,
+        and domain labels plus timestamps in ``.obs``.
     """
     if cfg is None:
         cfg = SimConfig(**kwargs)

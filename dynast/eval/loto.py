@@ -1,4 +1,9 @@
-"""Leave-One-Timepoint-Out (LOTO) spatial and transcriptional benchmark evaluation."""
+"""Leave-One-Timepoint-Out (LOTO) spatial and transcriptional benchmark evaluation.
+
+Evaluates held-out temporal interpolation and extrapolation accuracy across both
+single-cell gene expression distributions and 2D/3D tissue geometry against a
+correspondence-free piecewise-linear domain baseline.
+"""
 from __future__ import annotations
 
 import warnings
@@ -98,7 +103,33 @@ def _binary_zero_metrics(score_zero, true_zero):
 def evaluate_stage1_reconstruction(graphs, encoder, decoder, *, target_idx,
                                    device="cuda", eval_space="auto",
                                    scale_pred_expr=False):
-    """Evaluate standalone Stage 1 encoder-decoder reconstruction accuracy on a held-out snapshot."""
+    """Evaluate standalone Stage 1 encoder-decoder reconstruction fidelity on a target snapshot.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        Collection of spatial snapshot containers including ``target_idx``.
+    encoder : torch.nn.Module
+        Trained Stage 1 encoder.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Trained Stage 1 generative expression decoder.
+    target_idx : int
+        Snapshot index ``t_idx`` on which reconstruction accuracy is measured.
+    device : str or torch.device, default="cuda"
+        Compute device used for forward inference.
+    eval_space : {"auto", "counts", "log1p_counts", "feat"}, default="auto"
+        Expression space in which Pearson correlations and MSE are evaluated
+        (``"auto"`` selects ``"counts"`` for count-input decoders and ``"feat"`` otherwise).
+    scale_pred_expr : bool, default=False
+        If ``True``, min-max normalize nonzero predicted values per gene onto ``[0.1, 1.1]``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary reporting ``pearson_cell_mean``, ``pearson_gene_mean``,
+        ``pearson_overall``, ``mse``, and zero-inflation classification metrics
+        (``zero_accuracy``, ``zero_precision``, ``zero_recall``, ``zero_f1``, ``zero_auroc``).
+    """
     g_by_idx = {g.t_idx: g.to(device) for g in graphs}
     g = g_by_idx[target_idx]
     encoder.eval()
@@ -153,7 +184,22 @@ def evaluate_stage1_reconstruction(graphs, encoder, decoder, *, target_idx,
 
 
 def energy_distance(x, y):
-    """Empirical energy distance between two feature clouds ``x`` ``(N, D)`` and ``y`` ``(M, D)``."""
+    r"""Compute the empirical two-sample energy distance between two feature clouds.
+
+    Evaluates :math:`2\,\mathbb{E}\lVert \mathbf{X} - \mathbf{Y} \rVert_2 - \mathbb{E}\lVert \mathbf{X} - \mathbf{X}' \rVert_2 - \mathbb{E}\lVert \mathbf{Y} - \mathbf{Y}' \rVert_2`.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        First point or expression cloud of shape ``(N, D)``.
+    y : torch.Tensor
+        Second point or expression cloud of shape ``(M, D)``.
+
+    Returns
+    -------
+    float
+        Scalar empirical energy distance (non-negative up to finite-sample diagonal bias).
+    """
     def md(a, b):
         return torch.cdist(a, b).mean()
     return (2 * md(x, y) - md(x, x) - md(y, y)).item()
@@ -287,7 +333,7 @@ def _interp_lognorm_expr_profile(g_by_idx, visible_idx, n_domains, tp,
 def _domain_expr_corr(x_pred, dom_pred, x_true, dom_true, n_domains):
     """Mean per-domain Pearson corr of predicted vs true mean expression profile.
 
-    Correspondence-free real-data sanity check (design §4): for each domain
+    Correspondence-free real-data sanity check : for each domain
     present in BOTH clouds, correlate the two mean profiles across genes, then
     average over domains. Returns {per_domain, mean}.
     """
@@ -497,7 +543,96 @@ def evaluate_loto(graphs, encoder, decoder, odefunc, flowfunc=None, *, target_id
                   align_pred_zero_fraction=False,
                   eval_clean_target=False,
                   return_arrays=False, state_mode="domain", domain_ot=None):
-    """Predict held-out snapshot ``target_idx`` from visible snapshots and compute spatial and transcriptional accuracy metrics against a piecewise-linear baseline."""
+    r"""Evaluate held-out Leave-One-Timepoint-Out (LOTO) 4D prediction against an observation-only linear baseline.
+
+    Integrates the trained Stage 2 Neural ODEs from visible snapshots to the withheld
+    snapshot ``target_idx`` and computes distributional, spatial-grid, and structural
+    preservation metrics (Sinkhorn OT, sliced Wasserstein, MMD, energy distance,
+    voxelized PCC/SSIM, Fused Gromov-Wasserstein distance, Moran's :math:`I` /
+    Geary's :math:`C` spatial autocorrelation, spatially variable gene Jaccard
+    overlap, and per-domain profile correlation) alongside a matched linear
+    interpolation/extrapolation baseline.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        All ``T`` spatial snapshot graphs (both visible snapshots and ``target_idx``).
+    encoder : torch.nn.Module
+        Trained Stage 1 encoder.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Trained Stage 1 expression decoder.
+    odefunc : dynast.models.dynamics.LatentODEFunc
+        Trained Stage 2 latent transcriptional Neural ODE.
+    flowfunc : dynast.models.flow.VelocityFieldODE, optional
+        Trained Stage 2 2D/3D coordinate-flow Neural ODE; when provided, activates
+        full 4D spatial-and-expression evaluation.
+    target_idx : int
+        Integer index ``0 .. T - 1`` of the withheld snapshot :math:`t^*` being evaluated
+        (all other snapshots in ``graphs`` are treated as visible origins).
+    n_domains : int
+        Total number of anatomical domains across the dataset.
+    time_points : Sequence[float] or numpy.ndarray
+        Physical developmental timestamps of length ``T``.
+    device : str or torch.device, default="cuda"
+        Compute device for ODE integration and metric evaluation.
+    phi_fn : Callable[[torch.Tensor], torch.Tensor], optional
+        Optional continuous context callback passed to ``odefunc``.
+    z_star : numpy.ndarray or torch.Tensor, optional
+        Optional ground-truth synthetic latent trajectory ``(T, n_domains, d_true)``
+        for simulation procrustes/subspace diagnostics.
+    n_bins : int, default=16
+        Spatial voxel/pixel grid resolution per axis for gridded spatial PCC and SSIM.
+    fgw_alpha : float, default=0.5
+        Trade-off weight :math:`\alpha \in [0, 1]` between feature similarity and
+        intra-cloud structural geometry in Fused Gromov-Wasserstein distance.
+    svg_topk : int, optional
+        Number of top spatially variable genes ranked by Moran's :math:`I` used to
+        compute SVG Jaccard overlap (defaults to ``max(10, G // 5)`` when ``None``).
+    k_knn : int, default=12
+        Spatial nearest-neighbor count :math:`k` for Moran's :math:`I` and Geary's :math:`C`.
+    anchor : bool, default=True
+        Default residual-anchoring flag used when ``anchor_state`` or ``anchor_geom`` is ``None``.
+    use_bbox : bool, default=True
+        When ``True`` and ``target_idx`` lies strictly between visible timestamps
+        (interpolation), align predicted and baseline bounding boxes to linearly
+        interpolated visible spatial bounds for matched-scale comparison.
+    use_zero_acc : bool, default=False
+        If ``True``, include exact or domain-level zero-pattern agreement ``zero_acc``.
+    anchor_state : bool, optional
+        Whether ``odefunc`` was trained with piecewise-linear domain-latent anchoring;
+        inherits ``anchor`` when ``None``.
+    anchor_geom : bool, optional
+        Whether ``flowfunc`` was trained with piecewise-linear domain-centroid anchoring;
+        inherits ``anchor`` when ``None``.
+    spatial_scaling : Sequence[dict[str, numpy.ndarray]], optional
+        Per-snapshot inverse normalization metadata (``{"mins", "ranges"}``) from
+        :func:`~dynast.data.real.normalize_coordinates` used to evaluate spatial
+        metrics in physical tissue units (e.g., micrometers).
+    scale_pred_expr : bool, default=False
+        If ``True``, min-max scale predicted nonzero expression values per gene.
+    align_pred_zero_fraction : bool, default=False
+        If ``True``, threshold each predicted gene column at the quantile matching
+        linearly interpolated visible zero fractions.
+    eval_clean_target : bool, default=False
+        If ``True`` and ``g_t.mu_clean`` is available (synthetic benchmarks), compare
+        predicted expected rates directly against noise-free ground-truth ZINB rates.
+    return_arrays : bool, default=False
+        If ``True``, attach raw NumPy prediction, truth, and linear-baseline arrays
+        under ``out["_arrays"]`` for downstream visualization or ``.h5ad`` export.
+    state_mode : {"domain", "cell"}, default="domain"
+        Latent trajectory integration granularity matching Stage 2 training.
+    domain_ot : bool, optional
+        Whether to evaluate Sinkhorn transport within shared anatomical domains;
+        defaults to ``(state_mode == "cell")`` when ``None``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Structured evaluation report containing ``"model"`` metrics,
+        ``"baseline_linear"`` (and ``"baseline_linear_bbox"``) metrics,
+        ``"primary_metric"``, ``"beats_baseline"``, ``"geometry_probe"``,
+        ``"latent_probe"``, and optional ``"_arrays"`` when ``return_arrays=True``.
+    """
     if anchor_state is None:
         anchor_state = anchor
     if anchor_geom is None:
@@ -779,7 +914,7 @@ def evaluate_loto(graphs, encoder, decoder, odefunc, flowfunc=None, *, target_id
            "baseline_linear": metrics_baseline,
            "primary_metric": primary, "beats_baseline": bool(beats)}
     if flowfunc is not None:
-        # bbox-constrained baseline variant (None outside interp / path A); the
+        # bbox-constrained baseline variant (None outside bracketed interpolation); the
         # model uses the SAME constraint, so beats_baseline compares against the
         # matched variant. baseline_linear stays the unconstrained reference.
         out["baseline_linear_bbox"] = metrics_baseline_bbox
@@ -808,7 +943,7 @@ def evaluate_loto(graphs, encoder, decoder, odefunc, flowfunc=None, *, target_id
         "model_better": rel_err(pred, true) < rel_err(lin, true),
         # On real data this only measures self-consistency with the encoder's
         # own held-out embedding (no synthetic generation chain), so it is a
-        # DIAGNOSTIC, not an acceptance metric (design §4).
+        # DIAGNOSTIC, not an acceptance metric .
         "diagnostic_only": True,
     }
 
@@ -817,7 +952,7 @@ def evaluate_loto(graphs, encoder, decoder, odefunc, flowfunc=None, *, target_id
             pred_zero = (x_hat <= 1e-8).float().detach().cpu().numpy()
             true_zero = (x_true <= 1e-8).float().detach().cpu().numpy()
         else:
-            # Path B has no point correspondence and the predicted/true clouds
+            # Unpaired snapshots have no cell correspondence and the predicted/true clouds
             # may have different cell counts, so use the domain-level mean
             # zero pattern as a correspondence-free fallback.
             dom_for_xhat = (dom0 if state_mode == "cell" or flowfunc is not None

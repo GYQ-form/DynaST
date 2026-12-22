@@ -1,7 +1,7 @@
 # DynaST: Generative 4D Spatial Transcriptomics
 
 <div align="center">
-  <img src="_static/dynast_4d_preview.gif" alt="DynaST 4D tissue reconstruction preview" width="760">
+  <img src="_static/fig1_framework.png" alt="DynaST generative 4D spatial transcriptomics architecture" width="840">
 </div>
 
 **DynaST** (*Dynamic neural analysis of Spatiotemporal Transcriptomics*)
@@ -33,30 +33,53 @@ Fit a continuous 4D tissue model and query unseen time points in 10 lines of Pyt
 :::{grid-item-card} Tutorials
 :link: tutorials/index
 :link-type: doc
-Four end-to-end notebooks covering synthetic 4D benchmarks, *Drosophila*,
+Four step-by-step notebooks covering synthetic 4D benchmarks, *Drosophila*,
 mouse hair follicle organogenesis, and tumor CRISPR screens.
 :::
 
 :::{grid-item-card} API Reference
 :link: api/index
 :link-type: doc
-Complete documentation for `DynaST`, `dynast.datasets`, core models,
-losses, domain analysis utilities, and CLIs.
+Complete parameter-level documentation for `DynaST`, `dynast.datasets`, models,
+losses, training & evaluation routines, downstream analyses, and CLIs.
 :::
 ::::
 
 ## Three Classes of 4D Biological Insight
 
-1. **Temporal microscope across unmeasured intervals** — recover transient
-   hormonal surges (*Eip71CD* in *Drosophila*), fetal-liver globin switching
-   (*E12.0–E12.5* in mouse), and an unbroken four-wave cascade across withheld
-   hair-follicle gaps.
-2. **Multi-scale 3D spatial maturation gradients** — resolve whole-embryo
-   central-before-peripheral neuronal heterochrony and intra-compartmental
-   superficial-to-deep differentiation conveyor belts in true 3D coordinates.
-3. **Kinetic persistence & baseline-subtracted perturbations** — distinguish
-   pre-existing mutant baselines from dynamic pathology ($\Delta\Delta = \Delta_{\mathrm{gap}} - \Delta_{S_0}$) and
-   quantify how immune CRISPR perturbations rewrite multi-day niche persistence.
+### 1. Temporal Microscope Across Unmeasured Intervals
+
+Recovers transient inter-instar hormonal surges (*Eip71CD* ecdysone pulses in
+*Drosophila* 3D whole-animal development), fetal-liver globin switching
+(*E12.0–E12.5* in mouse organogenesis), and an unbroken four-wave
+transcriptional cascade across withheld hair-follicle developmental gaps.
+
+<div align="center">
+  <img src="_static/highlight1_temporal_microscope.gif" alt="Highlight 1: Continuous 4D temporal microscope across unmeasured intervals" width="820">
+</div>
+
+### 2. Multi-Scale 3D Spatial Maturation Gradients
+
+Resolves whole-organ downward invagination alongside intra-compartmental
+superficial-to-deep 3D differentiation conveyor belts (*Col17a1* $\rightarrow$
+*Krt79* in upper bulge and *Gata3* $\rightarrow$ *Krt71*/*Krt27* in inner root
+sheath) directly in physical micrometer coordinates.
+
+<div align="center">
+  <img src="_static/highlight2_conveyor_belts.gif" alt="Highlight 2: 3D hair follicle morphogenesis and axial differentiation conveyor belts" width="840">
+</div>
+
+### 3. Kinetic Persistence & Baseline-Subtracted Perturbations
+
+Separates pre-existing mutant baselines from dynamic developmental pathology
+($\Delta\Delta = \Delta_{\mathrm{gap}} - \Delta_{S_0}$ in *Foxn1*-KO hair
+follicles) and reveals how in vivo CRISPR immune perturbations rewrite
+multi-day tumor niche persistence clocks across 2,352 guide-by-niche-by-program
+trajectories.
+
+<div align="center">
+  <img src="_static/highlight3_persistence_clocks.gif" alt="Highlight 3: Baseline-subtracted 4D perturbation kinetics and niche persistence clocks" width="820">
+</div>
 
 ```{toctree}
 :maxdepth: 2

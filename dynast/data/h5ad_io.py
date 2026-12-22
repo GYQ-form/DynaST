@@ -1,4 +1,4 @@
-"""Compressed ``AnnData`` (``.h5ad``) serialization helpers for 4D trajectories and held-out LOTO predictions."""
+"""Compressed ``AnnData`` (``.h5ad``) serialization utilities for 4D trajectories and held-out LOTO predictions."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,7 +28,28 @@ _COMPRESSION_OPTS = 4
 
 def write_adata(adata, path: "str | Path", compression: "str | None" = _COMPRESSION,
                 compression_opts=_COMPRESSION_OPTS) -> Path:
-    """Write an ``AnnData`` object to ``path`` with gzip compression enabled by default."""
+    """Write an ``AnnData`` snapshot to disk as a compressed ``.h5ad`` archive.
+
+    Automatically creates parent directories if needed and enables gzip compression
+    by default to keep sparse count matrices and spatial coordinate archives compact.
+
+    Parameters
+    ----------
+    adata : anndata.AnnData
+        Annotated data matrix to serialize.
+    path : str or pathlib.Path
+        Destination ``.h5ad`` file path.
+    compression : str or None, default="gzip"
+        HDF5 dataset compression filter forwarded to ``AnnData.write_h5ad``
+        (pass ``None`` for uncompressed output).
+    compression_opts : int, default=4
+        Compression level (``0-9``) when ``compression="gzip"``.
+
+    Returns
+    -------
+    pathlib.Path
+        Resolved path to the written ``.h5ad`` file.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     adata.write_h5ad(path, compression=compression,
@@ -37,7 +58,23 @@ def write_adata(adata, path: "str | Path", compression: "str | None" = _COMPRESS
 
 
 def prediction_arrays_to_adata(arrays: dict):
-    """Assemble ``loto_prediction.npz`` arrays (``truth``, ``model``, ``baseline``) into a unified ``AnnData`` annotated via ``obs["source"]``.
+    """Pack held-out LOTO prediction arrays (``truth``, ``model``, ``baseline``) into a combined ``AnnData``.
+
+    Parameters
+    ----------
+    arrays : dict[str, numpy.ndarray]
+        Dictionary produced by :func:`~dynast.eval.loto.evaluate_loto` (with
+        ``return_arrays=True``) or loaded from ``loto_prediction.npz``, containing
+        coordinate, expression, and domain arrays for ``"truth"``, ``"model"``,
+        and/or ``"baseline"``.
+
+    Returns
+    -------
+    anndata.AnnData
+        Concatenated ``AnnData`` carrying predicted/observed expression in ``.X``,
+        spatial coordinates in ``.obsm["spatial"]``, anatomical compartments in
+        ``.obs["domain"]``, and cohort provenance (``"truth"``, ``"model"``,
+        ``"baseline"``) in ``.obs["source"]``.
     """
     import anndata as ad
     import pandas as pd
@@ -97,7 +134,20 @@ def prediction_arrays_to_adata(arrays: dict):
 
 
 def npz_to_h5ad(npz_path: str | Path, h5ad_path: str | Path | None = None) -> Path:
-    """Convert a saved ``loto_prediction.npz`` archive on disk into a compressed ``.h5ad`` file."""
+    """Convert a saved ``loto_prediction.npz`` archive into a compressed ``.h5ad`` file.
+
+    Parameters
+    ----------
+    npz_path : str or pathlib.Path
+        Path to an existing ``.npz`` prediction archive on disk.
+    h5ad_path : str or pathlib.Path, optional
+        Output ``.h5ad`` path; defaults to ``npz_path`` with its suffix replaced by ``".h5ad"``.
+
+    Returns
+    -------
+    pathlib.Path
+        Path to the written compressed ``.h5ad`` file.
+    """
     npz_path = Path(npz_path)
     if h5ad_path is None:
         h5ad_path = npz_path.with_suffix(".h5ad")
@@ -109,7 +159,22 @@ def npz_to_h5ad(npz_path: str | Path, h5ad_path: str | Path | None = None) -> Pa
 
 
 def aligned_period_to_adata(period: str, data_root: "Path | None" = None):
-    """Construct a registered ``AnnData`` snapshot for ``period`` exposing both aligned ``obsm["spatial"]`` and raw ``obsm["spatial_raw"]`` coordinates.
+    """Build a registered ``AnnData`` snapshot for a single developmental period.
+
+    Parameters
+    ----------
+    period : str
+        Developmental stage identifier (for example ``"E1"``, ``"L1"``, ``"L2"``, ``"L3"``).
+    data_root : pathlib.Path, optional
+        Root directory containing ``aligned/<period>.npz`` and ``processed/<period>_*.npz``
+        files; defaults to ``<DYNAST_DATA_DIR>/real/drosophila``.
+
+    Returns
+    -------
+    anndata.AnnData
+        Registered snapshot with sparse gene counts in ``.X``, anatomical labels in
+        ``.obs["domain"]``, landmark-aligned 3D coordinates in ``.obsm["spatial"]``,
+        and unaligned raw 3D coordinates in ``.obsm["spatial_raw"]``.
     """
     import json
 
@@ -139,7 +204,22 @@ def aligned_period_to_adata(period: str, data_root: "Path | None" = None):
 
 def save_aligned_h5ad(period: str, data_root: "Path | None" = None,
                       out_path: "str | Path | None" = None) -> Path:
-    """Export a single registered developmental period as a self-contained compressed ``.h5ad`` file."""
+    """Export one registered developmental period to a self-contained compressed ``.h5ad`` file.
+
+    Parameters
+    ----------
+    period : str
+        Developmental stage identifier to export.
+    data_root : pathlib.Path, optional
+        Dataset root directory containing ``aligned/`` and ``processed/`` subdirectories.
+    out_path : str or pathlib.Path, optional
+        Destination ``.h5ad`` file path; defaults to ``<data_root>/aligned/<period>.h5ad``.
+
+    Returns
+    -------
+    pathlib.Path
+        Path to the exported ``.h5ad`` snapshot.
+    """
     if data_root is None:
         from dynast.utils import data_dir
         data_root = data_dir() / "real" / "drosophila"
@@ -151,7 +231,21 @@ def save_aligned_h5ad(period: str, data_root: "Path | None" = None,
 
 
 def save_all_aligned_h5ad(periods=None, data_root: "Path | None" = None):
-    """Export all registered developmental periods to individual ``.h5ad`` files and return their paths."""
+    """Export multiple registered developmental periods to individual ``.h5ad`` files.
+
+    Parameters
+    ----------
+    periods : Sequence[str], optional
+        Ordered list of developmental period names to export. When ``None``, reads
+        all periods listed in ``<data_root>/aligned/manifest.json``.
+    data_root : pathlib.Path, optional
+        Dataset root directory containing ``aligned/`` and ``processed/`` subdirectories.
+
+    Returns
+    -------
+    list[pathlib.Path]
+        Ordered list of file paths to the exported ``.h5ad`` snapshots.
+    """
     import json
 
     if data_root is None:
@@ -170,7 +264,15 @@ def save_all_aligned_h5ad(periods=None, data_root: "Path | None" = None):
 
 
 def main():
-    """Command-line entry point to export registered periods as compressed ``.h5ad`` files."""
+    """Command-line entry point exporting registered developmental snapshots as compressed ``.h5ad`` files.
+
+    Parses ``--periods`` and ``--data-root`` from ``sys.argv`` and invokes
+    :func:`save_all_aligned_h5ad`.
+
+    Returns
+    -------
+    None
+    """
     import argparse
 
     ap = argparse.ArgumentParser(

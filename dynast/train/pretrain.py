@@ -1,4 +1,9 @@
-"""Stage 1 variational autoencoder pretraining across pooled spatial snapshots."""
+"""Stage 1 variational autoencoder pretraining across pooled spatial snapshots.
+
+Trains the Stage 1 count encoder and ZINB/NB/Gaussian expression decoder to map
+high-dimensional sparse transcript counts onto a shared low-dimensional latent
+manifold prior to Stage 2 dynamical trajectory fitting.
+"""
 from __future__ import annotations
 
 import torch
@@ -9,13 +14,45 @@ from ..models.encoder import SpatialEncoder
 
 
 def spatial_smoothness(z, knn_idx):
-    r"""Local neighborhood smoothness penalty :math:`\mathbb{E}_i \lVert \mathbf{z}_i - \frac{1}{k}\sum_{j \in \mathcal{N}(i)} \mathbf{z}_j \rVert_2^2`."""
+    r"""Compute local spatial neighborhood latent smoothness penalty.
+
+    Evaluates :math:`\frac{1}{N}\sum_{i=1}^N \lVert \mathbf{z}_i - \frac{1}{k}\sum_{j \in \mathcal{N}_k(i)} \mathbf{z}_j \rVert_2^2`
+    over precomputed :math:`k`-nearest spatial neighbors.
+
+    Parameters
+    ----------
+    z : torch.Tensor
+        Cell latent embedding matrix of shape ``(N, d_latent)``.
+    knn_idx : torch.Tensor
+        Integer neighbor index tensor of shape ``(N, k)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar mean squared neighborhood deviation loss.
+    """
     z_nbr = z[knn_idx].mean(1)
     return ((z - z_nbr) ** 2).sum(-1).mean()
 
 
 def kl_normal(mu, logvar):
-    r"""Closed-form KL divergence :math:`D_{\mathrm{KL}}(\mathcal{N}(\boldsymbol{\mu}, \operatorname{diag}(\boldsymbol{\sigma}^2)) \parallel \mathcal{N}(\mathbf{0}, \mathbf{I}))` averaged over cells."""
+    r"""Compute closed-form Gaussian KL divergence against the standard normal prior.
+
+    Evaluates :math:`D_{\mathrm{KL}}\!\left(\mathcal{N}(\boldsymbol{\mu}, \operatorname{diag}(\boldsymbol{\sigma}^2)) \parallel \mathcal{N}(\mathbf{0}, \mathbf{I})\right)`
+    averaged across cells.
+
+    Parameters
+    ----------
+    mu : torch.Tensor
+        Posterior latent mean tensor of shape ``(N, d_latent)``.
+    logvar : torch.Tensor
+        Posterior latent log-variance tensor :math:`\log \boldsymbol{\sigma}^2` of shape ``(N, d_latent)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar KL divergence averaged over the batch.
+    """
     return -0.5 * (1 + logvar - mu.pow(2) - logvar.exp()).sum(-1).mean()
 
 
@@ -25,7 +62,58 @@ def pretrain_autoencoder_minibatch(graphs, encoder, decoder, *, epochs=300,
                                    w_kl=1e-3, kl_warmup_epochs=0, w_dropout=0.0,
                                    device="cuda", seed=0, log_every=50,
                                    verbose=True):
-    """Minibatch Stage 1 count-VAE training for :class:`~dynast.models.encoder.FeedForwardEncoder`."""
+    """Train the default graph-free Stage 1 count-VAE using pooled cell minibatches.
+
+    Pools cells across all visible spatial snapshots in ``graphs`` and optimizes the
+    Stage 1 variational lower bound (count negative log-likelihood plus optional KL
+    warmup and auxiliary zero-dropout supervision) via shuffled minibatches.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        Visible per-snapshot tensor containers holding ``feat``, ``size_factor``, and ``t_idx``.
+    encoder : dynast.models.encoder.FeedForwardEncoder
+        Graph-free Stage 1 variational count encoder.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Stage 1 generative expression decoder (e.g., ``"ZINB"`` or ``"NB"``).
+    epochs : int, default=300
+        Number of full-pass minibatch pretraining epochs.
+    batch_size : int, default=1024
+        Number of pooled cells per stochastic gradient update.
+    lr : float, default=1e-3
+        Initial Adam learning rate.
+    weight_decay : float, default=0.0
+        L2 weight decay penalty passed to Adam.
+    lr_schedule : {"none", "cosine"}, default="none"
+        Learning-rate annealing schedule across ``epochs``.
+    min_lr_ratio : float, default=0.02
+        Ratio ``eta_min / lr`` at the end of cosine annealing when ``lr_schedule="cosine"``.
+    w_kl : float, default=1e-3
+        Target weight multiplying :func:`kl_normal` in the Stage 1 ELBO.
+    kl_warmup_epochs : int, default=0
+        Number of initial epochs over which the KL weight ramps linearly from ``0`` to ``w_kl``
+        (``0`` applies full ``w_kl`` immediately).
+    w_dropout : float, default=0.0
+        Optional weight on class-balanced binary cross-entropy supervision for an
+        auxiliary dropout head when ``decoder.use_dropout_head=True``.
+    device : str or torch.device, default="cuda"
+        Target compute device for tensors and model parameters.
+    seed : int, default=0
+        Random seed controlling minibatch permutation order.
+    log_every : int, default=50
+        Epoch interval between printed training progress lines when ``verbose=True``.
+    verbose : bool, default=True
+        Whether to print periodic loss and learning-rate summaries.
+
+    Returns
+    -------
+    encoder : dynast.models.encoder.FeedForwardEncoder
+        Pretrained Stage 1 encoder on ``device``.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Pretrained Stage 1 expression decoder on ``device``.
+    history : list[float]
+        Cell-weighted mean training loss recorded at each epoch.
+    """
     encoder.to(device)
     decoder.to(device)
     xs, sf, tids = [], [], []
@@ -101,7 +189,55 @@ def pretrain_autoencoder(graphs, encoder: SpatialEncoder,
                          w_smooth=0.1, w_kl=1e-3, w_dropout=0.0, device="cuda",
                          log_every=50, verbose=True, lr_schedule="none",
                          weight_decay=0.0, min_lr_ratio=0.02, kl_warmup_epochs=0):
-    """Full-snapshot Stage 1 pretraining supporting optional local k-NN smoothness regularization for :class:`~dynast.models.encoder.SpatialEncoder`."""
+    """Train a spatially pooled Stage 1 encoder-decoder via full-snapshot updates.
+
+    Designed for :class:`~dynast.models.encoder.SpatialEncoder`, where each gradient
+    step processes a complete spatial snapshot graph ``(feat, coords, knn_idx)`` and
+    supports optional local neighborhood smoothness regularization.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        Visible spatial snapshot graphs containing ``feat``, ``coords``, ``knn_idx``,
+        ``size_factor``, and ``t_idx``.
+    encoder : dynast.models.encoder.SpatialEncoder
+        Stage 1 encoder accepting per-snapshot spatial coordinates and ``knn_idx``.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Stage 1 generative expression decoder.
+    epochs : int, default=300
+        Number of pretraining epochs over all snapshots in ``graphs``.
+    lr : float, default=1e-3
+        Initial Adam learning rate.
+    w_smooth : float, default=0.1
+        Weight multiplying :func:`spatial_smoothness` on latent embeddings ``z``.
+    w_kl : float, default=1e-3
+        Target weight multiplying :func:`kl_normal` when ``encoder.variational=True``.
+    w_dropout : float, default=0.0
+        Optional weight on auxiliary zero-inflation binary cross-entropy loss.
+    device : str or torch.device, default="cuda"
+        Target compute device.
+    log_every : int, default=50
+        Epoch interval between printed progress logs when ``verbose=True``.
+    verbose : bool, default=True
+        Whether to print periodic pretraining diagnostics.
+    lr_schedule : {"none", "cosine"}, default="none"
+        Learning-rate schedule across ``epochs``.
+    weight_decay : float, default=0.0
+        L2 weight decay penalty passed to Adam.
+    min_lr_ratio : float, default=0.02
+        Minimum learning-rate ratio ``eta_min / lr`` under cosine annealing.
+    kl_warmup_epochs : int, default=0
+        Number of linear KL warmup epochs from ``0`` to ``w_kl``.
+
+    Returns
+    -------
+    encoder : dynast.models.encoder.SpatialEncoder
+        Pretrained Stage 1 spatial encoder on ``device``.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Pretrained Stage 1 expression decoder on ``device``.
+    history : list[float]
+        Snapshot-averaged training loss per epoch.
+    """
     encoder.to(device)
     decoder.to(device)
     graphs = [g.to(device) for g in graphs]
@@ -144,7 +280,7 @@ def pretrain_autoencoder(graphs, encoder: SpatialEncoder,
                 loss = loss + w_smooth * spatial_smoothness(z, g.knn_idx)
             if encoder.variational and mu is not None:
                 loss = loss + kl_w * kl_normal(mu, logvar)
-            # dropout BCE loss (NTF paradigm)
+            # auxiliary zero-dropout BCE supervision
             if w_dropout > 0 and decoder.use_dropout_head and "dropout_logits" in out:
                 target_is_zero = (g.feat == 0).float()  # [N,G]
                 dropout_loss = F.binary_cross_entropy_with_logits(
@@ -172,7 +308,28 @@ def pretrain_autoencoder(graphs, encoder: SpatialEncoder,
 
 @torch.no_grad()
 def encode_all(graphs, encoder, device="cuda", use_mu=False):
-    """Encode every snapshot in ``graphs`` into a dictionary ``{t_idx: z}`` of latent tensors of shape ``(N_t, d_latent)``."""
+    """Encode every spatial snapshot in ``graphs`` into latent tensors without gradient tracking.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        Spatial snapshot containers to embed.
+    encoder : torch.nn.Module
+        Trained Stage 1 encoder (:class:`~dynast.models.encoder.FeedForwardEncoder`
+        or :class:`~dynast.models.encoder.SpatialEncoder`).
+    device : str or torch.device, default="cuda"
+        Compute device used during forward evaluation.
+    use_mu : bool, default=False
+        If ``True`` and ``encoder`` is variational, return posterior means ``mu``
+        rather than sampled latent vectors ``z`` (recommended for deterministic
+        Stage 2 dynamical fitting and evaluation).
+
+    Returns
+    -------
+    dict[int, torch.Tensor]
+        Mapping ``{t_idx: z_t}`` from integer snapshot index to latent matrix of
+        shape ``(N_t, d_latent)``.
+    """
     encoder.eval()
     out = {}
     for g in graphs:

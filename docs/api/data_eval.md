@@ -2,8 +2,12 @@
 
 ## Synthetic 4D Tissue Simulation
 ```{eval-rst}
-.. automodule:: dynast.data.simulate
-   :members:
+.. autofunction:: dynast.data.simulate.simulate_4d_st
+
+.. autoclass:: dynast.data.simulate.SimConfig
+   :no-members:
+   :no-undoc-members:
+   :show-inheritance:
 ```
 
 ## Spatial Snapshot I/O

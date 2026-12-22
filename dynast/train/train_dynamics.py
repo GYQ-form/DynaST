@@ -1,4 +1,10 @@
-"""Stage 2 dual Neural ODE training with fused entropic optimal transport supervision."""
+"""Stage 2 dual Neural ODE training with fused entropic optimal transport supervision.
+
+Jointly fits the domain-conditioned latent transcriptional Neural ODE
+(:class:`~dynast.models.dynamics.LatentODEFunc`) and the 2D/3D morphogenetic
+coordinate-flow Neural ODE (:class:`~dynast.models.flow.VelocityFieldODE`)
+across unpaired temporal snapshots without cell-to-cell lineage correspondence.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -12,7 +18,23 @@ from ..models.flow import integrate_coords, make_pcw_position
 
 
 def aggregate_domains(z, domain, n_domains):
-    """Mean-pool per-cell tensor ``z`` ``(N, D)`` by integer ``domain`` ``(N,)`` into a domain matrix of shape ``(n_domains, D)``."""
+    """Mean-pool per-cell embeddings or coordinates within each anatomical domain.
+
+    Parameters
+    ----------
+    z : torch.Tensor
+        Per-cell feature or coordinate matrix of shape ``(N, D)``.
+    domain : torch.Tensor
+        Zero-based integer domain assignment vector of shape ``(N,)`` with values in
+        ``0 .. n_domains - 1``.
+    n_domains : int
+        Total number of anatomical domains (absent domains receive a zero row).
+
+    Returns
+    -------
+    torch.Tensor
+        Domain-averaged tensor of shape ``(n_domains, D)``.
+    """
     d = z.shape[1]
     out = torch.zeros(n_domains, d, device=z.device, dtype=z.dtype)
     cnt = torch.zeros(n_domains, 1, device=z.device, dtype=z.dtype)
@@ -125,7 +147,118 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                    log_every=50, phi_fn=None, anchor=True,
                    anchor_state=None, anchor_geom=None, verbose=True,
                    state_mode="domain", domain_ot=None, origin_mode="first"):
-    """Train Stage 2 latent transcriptional Neural ODE and optional spatial coordinate-flow Neural ODE."""
+    r"""Train Stage 2 domain-conditioned latent transcriptional and coordinate-flow Neural ODEs.
+
+    Integrates latent states (at domain or single-cell granularity) and physical
+    2D/3D coordinates across ``visible_idx`` snapshots, supervising trajectories
+    with domain state/centroid matching, distribution-level fused coordinate-expression
+    entropic Sinkhorn optimal transport, decoder count-likelihood anchoring,
+    temporal smoothness, and Benamou-Brenier kinetic-energy regularization.
+
+    Parameters
+    ----------
+    graphs : Sequence[dynast.data.graph.Graph]
+        Spatial snapshot containers (including at minimum all indices in ``visible_idx``).
+    latent_states : dict[int, torch.Tensor]
+        Precomputed Stage 1 latent embeddings ``{t_idx: z_t}`` from
+        :func:`~dynast.train.pretrain.encode_all`.
+    encoder : torch.nn.Module
+        Stage 1 variational encoder.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Stage 1 generative expression decoder mapping predicted latent states to gene space.
+    odefunc : dynast.models.dynamics.LatentODEFunc
+        Domain-conditioned latent transcriptional vector field :math:`f_\theta(\mathbf{z}, t, d)`.
+    flowfunc : dynast.models.flow.VelocityFieldODE, optional
+        Domain-conditioned 2D/3D spatial velocity field :math:`v_\phi(\mathbf{X}, t, d)`.
+        When provided, enables coupled 4D coordinate-and-expression optimal transport;
+        when ``None``, trains expression dynamics alone.
+    visible_idx : Sequence[int]
+        Sorted or unsorted snapshot indices used as observed training time points
+        (excluding held-out time points during LOTO benchmarks).
+    n_domains : int
+        Total number of anatomical compartments or spatial niches across the series.
+    time_points : Sequence[float] or numpy.ndarray
+        Physical timestamps corresponding to every snapshot index ``0 .. T - 1``.
+    device : str or torch.device, default="cuda"
+        Target compute device for ODE integration and optimal-transport losses.
+    epochs : int, default=400
+        Number of Stage 2 Adam optimization epochs.
+    lr : float, default=1e-3
+        Adam learning rate for Stage 2 parameters.
+    w_state : float, default=10.0
+        Weight on domain-mean latent state matching loss against Stage 1 embeddings.
+    w_ot : float, default=1.0
+        Weight on expression-only entropic Sinkhorn loss (used when ``flowfunc`` is ``None``).
+    w_sw : float, default=1.0
+        Weight on sliced Wasserstein distance (used when ``flowfunc`` is ``None``).
+    w_mmd : float, default=0.5
+        Weight on multi-bandwidth RBF Maximum Mean Discrepancy (used when ``flowfunc`` is ``None``).
+    w_rec : float, default=0.05
+        Weight on detached Stage 1 count-likelihood anchoring when ``finetune_decoder=True``.
+    w_tv : float, default=1e-2
+        Weight on second-difference temporal smoothness regularization along latent trajectories.
+    w_fused : float, default=1.0
+        Weight on fused coordinate-expression entropic Sinkhorn optimal transport loss
+        when ``flowfunc`` is active.
+    w_kin : float, default=1e-3
+        Weight on squared-velocity Benamou-Brenier kinetic-energy regularization of ``flowfunc``.
+    w_geom : float, default=10.0
+        Weight on variance-normalized domain-centroid spatial trajectory matching loss.
+    w_dropout : float, default=0.0
+        Optional weight on auxiliary zero-dropout binary cross-entropy loss during decoder fine-tuning.
+    lam : float, optional
+        Spatial-to-expression metric balancing constant :math:`\lambda` in
+        :func:`~dynast.losses.spatial.fused_sinkhorn`; automatically calibrated via
+        :func:`~dynast.losses.spatial.auto_lambda` when ``None``.
+    finetune_encoder : bool, default=False
+        If ``True``, backpropagate Stage 2 losses into the Stage 1 encoder weights.
+    finetune_decoder : bool, default=True
+        If ``True``, jointly fine-tune the Stage 1 expression decoder alongside the Neural ODEs.
+    use_latent_ot : bool, default=False
+        If ``True``, evaluate distribution transport costs directly in latent space
+        rather than decoded expression space.
+    loss_n_cap : int, optional
+        Maximum cells subsampled per snapshot when forming :math:`O(N^2)` Sinkhorn
+        and MMD cost matrices (``None`` uses all cells).
+    log_every : int, default=50
+        Epoch interval between printed loss diagnostics when ``verbose=True``.
+    phi_fn : Callable[[torch.Tensor], torch.Tensor], optional
+        Optional continuous spatial/environmental context callback supplied to ``odefunc``.
+    anchor : bool, default=True
+        Default fallback controlling piecewise-linear domain residual anchoring when
+        ``anchor_state`` or ``anchor_geom`` is ``None``.
+    anchor_state : bool, optional
+        If ``True``, integrate ``odefunc`` as a nonlinear residual around piecewise-linear
+        visible domain-latent knots; inherits ``anchor`` when ``None``.
+    anchor_geom : bool, optional
+        If ``True``, integrate ``flowfunc`` as a nonlinear residual around piecewise-linear
+        visible domain-centroid knots; inherits ``anchor`` when ``None``.
+    verbose : bool, default=True
+        Whether to print periodic Stage 2 loss logs.
+    state_mode : {"domain", "cell"}, default="domain"
+        Granularity of latent ODE integration (``"domain"`` evolves ``n_domains``
+        coupled compartment trajectories; ``"cell"`` evolves individual cell particles).
+    domain_ot : bool, optional
+        If ``True``, evaluate Sinkhorn / fused-Sinkhorn transport separately within
+        each shared anatomical domain and average across domains; defaults to
+        ``(state_mode == "cell")`` when ``None``.
+    origin_mode : {"first", "multi_origin_local"}, default="first"
+        Trajectory integration schedule: ``"first"`` integrates forward from the
+        earliest visible snapshot across all visible times, whereas
+        ``"multi_origin_local"`` integrates bidirectionally across adjacent visible
+        snapshot pairs.
+
+    Returns
+    -------
+    odefunc : dynast.models.dynamics.LatentODEFunc
+        Trained latent transcriptional Neural ODE on ``device``.
+    decoder : dynast.models.decoder.ExpressionDecoder
+        Fine-tuned (or frozen) Stage 1 expression decoder on ``device``.
+    flowfunc : dynast.models.flow.VelocityFieldODE or None
+        Trained spatial coordinate-flow Neural ODE (or ``None`` if disabled).
+    history : list[float]
+        Total Stage 2 composite loss value recorded at each epoch.
+    """
     if state_mode == "post_aggregate":
         state_mode = "cell"
     if state_mode not in ("domain", "cell"):
@@ -164,7 +297,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
     dom0 = g0.domain
     sf0 = g0.size_factor if getattr(encoder, "count_input", False) else None
 
-    # compute pos_weight for dropout BCE from VISIBLE slices only (NTF paradigm)
+    # compute pos_weight for dropout BCE from VISIBLE slices only 
     pos_weight = None
     if w_dropout > 0 and decoder.use_dropout_head:
         all_expr = torch.cat([g_by_idx[ti].feat for ti in visible_idx], dim=0)
@@ -172,7 +305,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
         zero_count = (all_expr == 0).sum(0).float()
         pos_weight = (nonzero_count / (zero_count + 1e-8)).to(device)
 
-    # path B: Lagrangian start cloud = the first visible slice's cells. Their
+    # Lagrangian start cloud = the first visible slice's cells. Their
     # coordinates are integrated forward; their (fixed) domain labels are
     # carried along so each predicted cell knows which domain latent to use.
     if flowfunc is not None:
@@ -237,7 +370,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
         if len(visible_idx) < 2:
             raise ValueError("multi_origin_local requires at least two visible times")
         if flowfunc is None:
-            raise ValueError("multi_origin_local currently requires path B")
+            raise ValueError("multi_origin_local requires flowfunc (3D/2D coordinate flow)")
         origin_targets = _local_origin_targets(visible_idx)
         lam_by_origin = {
             ti: (float(lam) if lam is not None else auto_lambda(
@@ -449,7 +582,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
             ).mean()
 
             if flowfunc is None:
-                # ---- path A: gene-space distribution losses ----
+                # ---- expression-only distribution losses ----
                 if use_latent_ot:
                     pred_feat = (z_state_t if state_mode == "cell" else
                                  z_state_t[g.domain])
@@ -464,8 +597,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                     out = decoder(pred_z, size_factor=size_factor, b_idx=b_idx)
                     pred_feat = decoder.mean(out)         # [N,G], keeps grad
                     true_feat = g.feat
-                # subsample both clouds for the O(N^2) OT/MMD terms (design §5;
-                # OT is robust to subsampling). None -> use all cells.
+                # subsample both clouds for the O(N^2) OT/MMD terms (OT is robust to subsampling). None -> use all cells.
                 xh, ge = _maybe_subsample2(pred_feat, true_feat, loss_n_cap)
                 if domain_ot:
                     pred_dom = dom0 if state_mode == "cell" else g.domain
@@ -478,7 +610,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                 loss = loss + w_sw * sliced_wasserstein(xh, ge)
                 loss = loss + w_mmd * mmd_rbf(xh, ge)
             else:
-                # ---- path B: fused (coords, expr) coupling on the predicted
+                # ---- coupled 4D fused (coords, expr) optimal transport on the predicted
                 #      cloud (Lagrangian start cells flowed to time ti) ----
                 X_pred_t = X_traj[j]                      # [N0, C]
                 if use_latent_ot:
@@ -494,7 +626,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                     pred_feat = decoder.mean(out)
                     true_feat = g.feat
                 # subsample the predicted cloud and the observed slice
-                # independently for the O(N^2) fused-Sinkhorn (design §5).
+                # independently for the O(N^2) fused-Sinkhorn .
                 predicted_present = target_present[dom0]
                 pred_feat_present = pred_feat[predicted_present]
                 X_pred_present = X_pred_t[predicted_present]
@@ -545,7 +677,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                 out_anchor = decoder(anchor_latent, size_factor=size_factor,
                                      b_idx=g.t_idx)
                 loss = loss + w_rec * decoder.loss(out_anchor, g.feat)
-                # dropout BCE loss (NTF paradigm)
+                # dropout BCE loss 
                 if w_dropout > 0 and decoder.use_dropout_head and "dropout_logits" in out_anchor:
                     target_is_zero = (g.feat == 0).float()
                     dropout_loss = F.binary_cross_entropy_with_logits(
@@ -555,7 +687,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
         if z_traj.shape[0] > 2:
             tv = ((z_traj[2:] - 2 * z_traj[1:-1] + z_traj[:-2]) ** 2).mean()
             loss = loss + w_tv * tv
-        # path B: kinetic energy regularizer on the flow velocities. In anchored
+        # kinetic-energy regularizer on the flow velocities. In anchored
         # mode this is computed on the RESIDUAL field (anchor off) so it penalizes
         # DEVIATION from the linear baseline, not the baseline's own motion (which
         # the anchor supplies) — penalizing the latter would pull the flow back
@@ -581,7 +713,35 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
 @torch.no_grad()
 def predict_state(odefunc, z_state0, t_eval, device="cuda", phi_fn=None,
                   anchor_fn=None, dom_ids=None):
-    """Integrate trained ``odefunc`` from initial state ``z_state0`` across ``t_eval`` without tracking gradients, returning ``(T, M, d_latent)``."""
+    """Integrate a trained latent transcriptional Neural ODE across ``t_eval`` without gradient tracking.
+
+    Parameters
+    ----------
+    odefunc : dynast.models.dynamics.LatentODEFunc
+        Trained Stage 2 latent vector field placed in evaluation mode.
+    z_state0 : torch.Tensor
+        Initial latent state tensor at ``t_eval[0]`` of shape ``(n_domains, d_latent)``
+        (in ``"domain"`` mode) or ``(N, d_latent)`` (in ``"cell"`` mode).
+    t_eval : Sequence[float] or numpy.ndarray or torch.Tensor
+        1D monotonic sequence of evaluation timestamps (increasing for forward
+        integration or decreasing for backward integration) starting at the timestamp
+        of ``z_state0``.
+    device : str or torch.device, default="cuda"
+        Target compute device for RK4 integration.
+    phi_fn : Callable[[torch.Tensor], torch.Tensor], optional
+        Optional spatial/context callback attached via ``odefunc.set_context``.
+    anchor_fn : Callable[[torch.Tensor], torch.Tensor], optional
+        Optional piecewise-linear domain-latent anchor function attached via
+        ``odefunc.set_anchor``.
+    dom_ids : torch.Tensor, optional
+        Per-particle integer domain indices of shape ``(N,)`` required when
+        integrating single-cell particles (``state_mode="cell"``).
+
+    Returns
+    -------
+    torch.Tensor
+        Integrated latent trajectory tensor of shape ``(len(t_eval), M, d_latent)``.
+    """
     odefunc.eval()
     odefunc.set_context(phi_fn=phi_fn)
     odefunc.set_anchor(anchor_fn)

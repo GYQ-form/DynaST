@@ -64,6 +64,7 @@ autodoc_default_options = {
     "undoc-members": False,
     "show-inheritance": True,
 }
+maximum_signature_line_length = 88
 napoleon_google_docstring = True
 napoleon_numpy_docstring = True
 

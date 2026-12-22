@@ -21,7 +21,7 @@
 ---
 
 <p align="center">
-  <img src="docs/_static/dynast_4d_preview.gif" alt="DynaST 4D reconstruction preview" width="760">
+  <img src="docs/_static/fig1_framework.png" alt="DynaST generative 4D spatial transcriptomics framework" width="840">
 </p>
 
 **DynaST** (*Dynamic neural analysis of Spatiotemporal Transcriptomics*)
@@ -37,17 +37,36 @@ transforms sparse, unpaired 2D or 3D spatial transcriptomics snapshots into
 
 ## Why Continuous 4D Matters
 
-1. **Temporal microscope across unmeasured intervals** — uncovers transient
-   inter-instar *Eip71CD* ecdysone surges in *Drosophila*, fetal-liver globin
-   switching (E12.0–E12.5) in mouse embryos, and an unbroken four-wave cascade
-   across withheld hair-follicle gaps.
-2. **Multi-scale 3D spatial maturation gradients** — resolves whole-embryo
-   central-before-peripheral neuronal heterochrony and intra-compartmental
-   superficial-to-deep differentiation conveyor belts in true 3D coordinates.
-3. **Kinetic persistence & baseline-subtracted perturbation analysis** —
-   separates constitutive mutant baselines from dynamic pathology
-   ($`\Delta\Delta = \Delta_{\text{gap}} - \Delta_{S_0}`$) and reveals how
-   immune CRISPR perturbations rewrite multi-day niche persistence clocks.
+### 1. Temporal Microscope Across Unmeasured Intervals
+
+Uncovers transient inter-instar *Eip71CD* ecdysone surges in *Drosophila*
+whole-animal metamorphosis, fetal-liver globin switching (E12.0–E12.5) in mouse
+embryos, and an unbroken four-wave transcriptional cascade across withheld
+hair-follicle gaps.
+
+<p align="center">
+  <img src="docs/_static/highlight1_temporal_microscope.gif" alt="Continuous 4D temporal microscope across unmeasured intervals" width="820">
+</p>
+
+### 2. Multi-Scale 3D Spatial Maturation Gradients
+
+Resolves 3D organ invagination alongside intra-compartmental superficial-to-deep
+differentiation conveyor belts (*Col17a1* → *Krt79* in upper bulge; *Gata3* →
+*Krt71*/*Krt27* in inner root sheath) directly in physical micrometer coordinates.
+
+<p align="center">
+  <img src="docs/_static/highlight2_conveyor_belts.gif" alt="3D hair follicle morphogenesis and axial differentiation conveyor belts" width="840">
+</p>
+
+### 3. Kinetic Persistence & Baseline-Subtracted Perturbation Analysis
+
+Separates constitutive mutant baselines from dynamic developmental pathology
+($`\Delta\Delta = \Delta_{\text{gap}} - \Delta_{S_0}`$) and reveals how in vivo
+immune CRISPR perturbations rewrite multi-day tumor niche persistence clocks.
+
+<p align="center">
+  <img src="docs/_static/highlight3_persistence_clocks.gif" alt="Baseline-subtracted 4D perturbation kinetics and niche persistence clocks" width="820">
+</p>
 
 ## Installation
 
@@ -81,14 +100,14 @@ reloaded = dynast.DynaST.load("my_dynast_ckpt")
 
 ```bash
 dynast-sim --setting corr_sine_twist --mode interp --decoder ZINB --save_checkpoint
-dynast-train --dataset drosophila --path B --decoder ZINB --no_loto --save_checkpoint
+dynast-train --dataset drosophila --decoder ZINB --no_loto --save_checkpoint
 dynast-predict --checkpoint path/to/ckpt --t_eval "15,18,21,...,96" --out_dir dense_out/
 dynast-viewer --help
 ```
 
 ## Tutorials
 
-Interactive notebooks backed by compact Zenodo demo archives (`dynast.datasets`):
+Interactive step-by-step notebooks backed by compact Zenodo demo archives (`dynast.datasets`):
 
 | # | Notebook | System | Key Biological Insight |
 | --- | --- | --- | --- |
