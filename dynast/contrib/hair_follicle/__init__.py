@@ -1,8 +1,10 @@
-"""3D hair follicle organogenesis modeling and trajectory analysis utilities.
+"""Domain-specific 3D hair follicle organogenesis workflow (``dynast.contrib.hair_follicle``).
 
-Provides data preparation, Stage-1 ZINB-VAE pretraining, Stage-2 compartment-conditioned
-dual Neural ODE integration, four-wave cascade profiling, and intra-compartmental
-axial depth-quintile analysis for volumetric single-cell spatial transcriptomics.
+Provides sparse-anchor data preparation (``S0-S4`` training anchors vs. ``G1-G4``
+withheld validation gaps), Stage 1 count ZINB-VAE and Stage 2 compartment-conditioned
+dual Neural ODE training/inference, continuous 83-frame four-wave transcriptional
+cascade analysis, and intra-compartmental 3D depth-quintile differentiation
+conveyor-belt profiling.
 """
 from __future__ import annotations
 
@@ -77,7 +79,18 @@ EDGES = [(i, i + 1) for i in range(4)] + [(i + 1, i) for i in range(4)]
 
 
 def label_window(pseudotime: float) -> str:
-    """Map follicle pseudotime to anchor window (S0-S4), gap (G1-G4), or 'outside'."""
+    """Assign a follicle pseudotime value to an anchor window (``S0-S4``), withheld gap (``G1-G4``), or ``"outside"``.
+
+    Parameters
+    ----------
+    pseudotime : float
+        Developmental pseudotime of an individual hair follicle in ``[0, 1]``.
+
+    Returns
+    -------
+    str
+        Window label (``"S0"``..``"S4"``, ``"G1"``..``"G4"``, or ``"outside"``).
+    """
     for idx, (low, high) in enumerate(INTERVALS):
         if low <= pseudotime < high or (idx == 4 and pseudotime == high):
             return ANCHORS[idx]
@@ -88,7 +101,18 @@ def label_window(pseudotime: float) -> str:
 
 
 def log1p_cp100(values: np.ndarray) -> np.ndarray:
-    """Panel-level log(1 + 100 * x / sum(x)) normalization matching the paper."""
+    r"""Compute panel-normalized :math:`\log(1 + 100 \cdot x / \sum_g x_g)` expression for targeted 224-gene HybISS panels.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        Non-negative cell-by-gene count or expected-rate matrix of shape ``(N, G)``.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``float32`` normalized log-expression matrix of shape ``(N, G)``.
+    """
     values = np.asarray(values, dtype=np.float32)
     denom = np.maximum(values.sum(axis=1, keepdims=True), 1e-12)
     return np.log1p(100.0 * values / denom).astype(np.float32)
@@ -99,12 +123,21 @@ def prepare_from_table(
     *,
     genotypes: Sequence[str] = ("WT", "KO"),
 ) -> dict[str, Any]:
-    """Load a 224-gene count table (.tsv or .tsv.gz) into memory split by S0-S4 / G1-G4.
+    """Load a 224-gene 3DEEP-HybISS single-cell count table and partition follicles into ``S0-S4`` anchors and ``G1-G4`` gaps.
 
-    Returns a dictionary containing:
-      - ``genes``: list of gene symbols
-      - ``meta``: per-follicle DataFrame (key, sample, group, HF, pt, window, n_cells)
-      - ``follicles``: mapping ``key -> {"counts": uint16, "xyz": float32, "dom": int8, "cell": ndarray}``
+    Parameters
+    ----------
+    table_path : str or pathlib.Path
+        Path to the tab-separated 3DEEP-HybISS cell table (``.tsv`` or ``.tsv.gz``).
+    genotypes : Sequence[str], default=("WT", "KO")
+        Genotype groups to retain from the ``Group`` column.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dataset dictionary containing ``"genes"`` (list of 224 gene names),
+        ``"meta"`` (per-follicle metadata DataFrame with ``role`` and ``window``),
+        and ``"follicles"`` (per-follicle ``counts``, ``xyz``, ``dom``, and ``cell`` arrays).
     """
     table_path = Path(table_path)
     header = pd.read_csv(table_path, sep="\t", nrows=0)
@@ -156,7 +189,26 @@ def build_stage1_networks(
     hidden: int = 256,
     device: str | torch.device = "cpu",
 ) -> tuple[FeedForwardEncoder, ExpressionDecoder]:
-    """Instantiate the count-based ZINB-VAE used in hair follicle organogenesis."""
+    """Instantiate the graph-free Stage 1 count ZINB-VAE networks for hair follicle organogenesis.
+
+    Parameters
+    ----------
+    n_genes : int, default=224
+        Size of the targeted spatial transcriptomics gene panel.
+    d_latent : int, default=32
+        Latent transcriptional embedding dimension.
+    hidden : int, default=256
+        Hidden layer width of the encoder and ZINB decoder MLPs.
+    device : str or torch.device, default="cpu"
+        Target compute device.
+
+    Returns
+    -------
+    enc : dynast.models.encoder.FeedForwardEncoder
+        Variational count encoder.
+    dec : dynast.models.decoder.ExpressionDecoder
+        Zero-inflated negative binomial generative decoder.
+    """
     enc = FeedForwardEncoder(
         n_genes, d_latent, hidden=hidden, depth=2, variational=True,
         count_input=True, use_time_emb=False, use_batch_emb=False,
@@ -172,7 +224,24 @@ def build_stage2_fields(
     n_domains: int = 18,
     device: str | torch.device = "cpu",
 ) -> tuple[LatentODEFunc, VelocityFieldODE]:
-    """Instantiate structure-conditioned latent and 3D coordinate velocity fields."""
+    """Instantiate compartment-conditioned Stage 2 latent and 3D coordinate velocity fields.
+
+    Parameters
+    ----------
+    d_latent : int, default=32
+        Latent transcriptional state dimension.
+    n_domains : int, default=18
+        Number of hair-follicle and dermal anatomical compartments.
+    device : str or torch.device, default="cpu"
+        Target compute device.
+
+    Returns
+    -------
+    latent_ode : dynast.models.dynamics.LatentODEFunc
+        Compartment-conditioned latent transcriptional vector field.
+    geom_ode : dynast.models.flow.VelocityFieldODE
+        Compartment-conditioned 3D morphogenetic velocity field.
+    """
     latent_ode = LatentODEFunc(
         d_latent, hidden=128, n_freqs=8, use_flow=False, n_domains=n_domains, dom_emb_dim=8,
     ).to(device)
@@ -245,7 +314,38 @@ def fit_stage1(
     out_path: str | Path | None = None,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Train Stage 1 ZINB-VAE strictly on S0-S4 anchor follicles."""
+    """Train Stage 1 count ZINB-VAE strictly on ``S0-S4`` anchor follicles (withholding ``G1-G4``).
+
+    Parameters
+    ----------
+    dataset : dict[str, Any]
+        Prepared hair-follicle dataset dictionary returned by :func:`prepare_from_table`.
+    group : {"WT", "KO", "pooled"}, default="WT"
+        Genotype subset of ``S0-S4`` anchor follicles used for training.
+    epochs : int, default=200
+        Number of minibatch variational pretraining epochs.
+    batch_size : int, default=1024
+        Cells per training minibatch.
+    lr : float, default=1e-3
+        Initial Adam learning rate (cosine-annealed to ``2e-5``).
+    weight_decay : float, default=1e-4
+        Adam L2 weight decay coefficient.
+    seed : int, default=17
+        Random seed for reproducibility.
+    device : str or torch.device, optional
+        Target compute device; defaults to CUDA when available.
+    out_path : str or pathlib.Path, optional
+        Optional file path to serialize the trained Stage 1 checkpoint dictionary.
+    verbose : bool, default=True
+        Print periodic negative log-likelihood progress.
+
+    Returns
+    -------
+    dict[str, Any]
+        Serialized Stage 1 checkpoint bundle containing encoder/decoder weights,
+        latent standardization statistics (``center``, ``sd``), median library
+        ``depth``, and axial ``zscale``.
+    """
     set_seed(seed)
     dev = torch.device(device) if device is not None else get_device()
     meta = dataset["meta"]
@@ -312,7 +412,26 @@ def fit_stage1(
 
 
 def load_stage1(path: str | Path, *, device: str | torch.device | None = None, n_genes: int = 224):
-    """Load a Stage 1 checkpoint (strict SHA checks disabled for portability)."""
+    """Load a saved hair-follicle Stage 1 ZINB-VAE checkpoint onto ``device``.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        Path to the saved ``stage1.pt`` checkpoint file.
+    device : str or torch.device, optional
+        Target compute device; defaults to CUDA when available.
+    n_genes : int, default=224
+        Fallback gene-panel size if ``"n_genes"`` is omitted from the checkpoint metadata.
+
+    Returns
+    -------
+    pack_dev : dict[str, Any]
+        Stage 1 metadata and latent normalization tensors on ``device``.
+    enc : dynast.models.encoder.FeedForwardEncoder
+        Loaded Stage 1 encoder in evaluation mode.
+    dec : dynast.models.decoder.ExpressionDecoder
+        Loaded Stage 1 ZINB decoder in evaluation mode.
+    """
     dev = torch.device(device) if device is not None else get_device()
     pack = torch.load(path, map_location=dev)
     g = int(pack.get("n_genes", n_genes))
@@ -377,7 +496,43 @@ def fit_stage2(
     out_path: str | Path | None = None,
     verbose: bool = True,
 ) -> dict[str, Any]:
-    """Train Stage 2 bidirectional structure-conditioned dual Neural ODEs."""
+    """Train Stage 2 bidirectional compartment-conditioned dual Neural ODEs across adjacent ``S0-S4`` anchor windows.
+
+    Parameters
+    ----------
+    dataset : dict[str, Any]
+        Prepared hair-follicle dataset dictionary returned by :func:`prepare_from_table`.
+    stage1_pack : dict[str, Any]
+        Trained Stage 1 normalization and weight bundle from :func:`fit_stage1` or :func:`load_stage1`.
+    enc : dynast.models.encoder.FeedForwardEncoder
+        Frozen Stage 1 variational encoder.
+    group : {"WT", "KO"}, default="WT"
+        Genotype cohort whose ``S0-S4`` anchor transitions are modeled.
+    state_mode : {"cell", "domain"}, default="cell"
+        Particle evolution mode for Stage 2 integration.
+    condition : str, default="on"
+        Compartment-conditioning tag recorded in checkpoint metadata.
+    epochs : int, default=500
+        Number of Stage 2 training epochs over bidirectional anchor edges.
+    lr : float, default=1e-3
+        Initial Adam learning rate.
+    max_particles : int, default=1200
+        Maximum cells subsampled across shared compartments per anchor transition.
+    seed : int, default=17
+        Random seed for deterministic subsampling and initialization.
+    device : str or torch.device, optional
+        Target compute device; defaults to CUDA when available.
+    out_path : str or pathlib.Path, optional
+        Optional file path to save the trained ``stage2.pt`` checkpoint.
+    verbose : bool, default=True
+        Print periodic Stage 2 composite loss logs.
+
+    Returns
+    -------
+    dict[str, Any]
+        Trained Stage 2 checkpoint dictionary containing ``"latent"`` and ``"geom"``
+        ODE state dicts and anchor median pseudotime ``"ticks"``.
+    """
     set_seed(seed)
     dev = torch.device(device) if device is not None else get_device()
     enc.eval()
@@ -468,7 +623,40 @@ def predict_dense_follicles(
     seed: int = 17,
     device: str | torch.device | None = None,
 ) -> ad.AnnData:
-    """Reconstruct continuous 4D hair follicle trajectories across ``grid``."""
+    """Integrate continuous 4D hair follicle trajectories across a dense pseudotime grid.
+
+    Parameters
+    ----------
+    dataset : dict[str, Any]
+        Prepared hair-follicle dataset from :func:`prepare_from_table`.
+    stage1_pack : dict[str, Any]
+        Stage 1 latent scaling and reference-depth dictionary.
+    enc : dynast.models.encoder.FeedForwardEncoder
+        Trained Stage 1 count encoder.
+    dec : dynast.models.decoder.ExpressionDecoder
+        Trained Stage 1 ZINB expression decoder.
+    stage2_path_or_pack : str or pathlib.Path or dict[str, Any]
+        Path to ``stage2.pt`` or an in-memory Stage 2 checkpoint dictionary.
+    group : {"WT", "KO"}, default="WT"
+        Genotype anchor bank from which source cells are integrated.
+    grid : numpy.ndarray, optional
+        1D array of evaluation pseudotimes; defaults to :data:`DEFAULT_GRID`
+        (83 frames spanning ``pt = 0.08`` to ``0.90`` at ``0.01`` resolution).
+    cap_per_hf : int, default=24
+        Maximum source cells sampled per anchor follicle for dense reconstruction.
+    seed : int, default=17
+        Random seed for reproducible source-cell selection.
+    device : str or torch.device, optional
+        Target compute device; defaults to CUDA when available.
+
+    Returns
+    -------
+    anndata.AnnData
+        Stacked continuous 4D trajectory ``AnnData`` containing expected counts in
+        ``.X``, normalized expression in ``.layers["log1p_cp100"]``, 3D micrometer
+        coordinates in ``.obsm["spatial_um"]``, and per-particle ``pt``, ``frame``,
+        ``structure``, ``source_hf``, and ``source_mouse`` annotations in ``.obs``.
+    """
     dev = torch.device(device) if device is not None else get_device()
     if grid is None:
         grid = DEFAULT_GRID
@@ -571,7 +759,23 @@ def compute_wave_cascade(
     waves: dict[str, list[str]] | None = None,
     smooth_bw: float = 0.032,
 ) -> pd.DataFrame:
-    """Compute follicle-balanced 83-frame mean log1p CP100 expression per gene."""
+    """Compute smoothed multi-frame mean expression matrix across developmental waves ``I-IV``.
+
+    Parameters
+    ----------
+    adata : anndata.AnnData
+        Continuous trajectory ``AnnData`` returned by :func:`predict_dense_follicles`.
+    waves : dict[str, list[str]], optional
+        Mapping from wave label (``"I"``, ``"II"``, ``"III"``, ``"IV"``) to ordered
+        marker gene lists; pass ``None`` to retain all panel genes.
+    smooth_bw : float, default=0.032
+        Gaussian kernel bandwidth in pseudotime units (``0`` disables smoothing).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Gene-by-pseudotime DataFrame of smoothed ``log1p_cp100`` expression profiles.
+    """
     expr = adata.layers["log1p_cp100"] if "log1p_cp100" in adata.layers else log1p_cp100(adata.X)
     genes = list(adata.var_names)
     pts = np.sort(adata.obs["pt"].unique())
@@ -604,10 +808,31 @@ def compute_intracompartment_depth_quintile_profiles(
     min_cells: int = 10,
     source_label: str = "dynast",
 ) -> pd.DataFrame:
-    """Compute mouse-balanced Q1 (shallowest 0-20%) to Q5 (deepest 80-100%) depth profiles.
+    """Compute mouse-balanced ``Q1`` (shallowest 0-20%) through ``Q5`` (deepest 80-100%) axial expression profiles within individual compartments.
 
-    Reproduces the intra-compartmental 3D differentiation conveyor-belt table
-    (``intracompartment_depth_quintile_profiles.tsv``) used in Figure 5f.
+    Quantifies sub-compartmental 3D differentiation conveyor belts (such as Upper
+    bulge, IRS, and Bulb matrix axial polarity crossovers) via hierarchical
+    ``cell -> follicle -> mouse`` aggregation.
+
+    Parameters
+    ----------
+    adata_or_frames : anndata.AnnData or Sequence[dict[str, Any]]
+        Either a predicted continuous ``AnnData`` from :func:`predict_dense_follicles`
+        or a sequence of observed per-follicle dictionaries.
+    structures : Sequence[str], default=("Upper_bulge", "IRS", "Matrix")
+        Anatomical compartments within which axial depth quintiles are computed.
+    genes : Sequence[str], default=("Col17a1", ..., "Dmkn")
+        Marker genes to profile across ``Q1-Q5``.
+    min_cells : int, default=10
+        Minimum cells required within ``(follicle, structure)`` to partition quintiles.
+    source_label : str, default="dynast"
+        Label written to the ``"source"`` column of the returned DataFrame.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Tidy table with columns ``source``, ``structure``, ``quintile`` (``0..4``),
+        ``depth_center``, ``gene``, ``mean_expr``, and ``sem_mouse``.
     """
     rows = []
     if isinstance(adata_or_frames, ad.AnnData):
@@ -674,7 +899,20 @@ def compute_intracompartment_depth_quintile_profiles(
 
 
 def temporal_centroid(values: np.ndarray, times: np.ndarray) -> float:
-    """Compute baseline-subtracted temporal center of mass (tCoM)."""
+    r"""Compute baseline-subtracted temporal center of mass (:math:`t_{\mathrm{CoM}}`) of a 1D expression trajectory.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        1D array of gene expression values evaluated along ``times``.
+    times : numpy.ndarray
+        1D array of developmental timestamps or pseudotimes matching ``values``.
+
+    Returns
+    -------
+    float
+        Baseline-subtracted temporal centroid :math:`\sum_t t\,(y_t - \min y) / \sum_t (y_t - \min y)`.
+    """
     values = np.asarray(values, dtype=np.float64)
     times = np.asarray(times, dtype=np.float64)
     w = values - np.nanmin(values)

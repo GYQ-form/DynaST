@@ -1,25 +1,4 @@
-"""Stage 2 training: latent Neural ODE dynamics + distribution-level losses.
-
-Latent-state representation (pseudocode sec. 3.1):
-  (A) domain aggregation  -- per-domain mean of z, evolved independently.
-      Cleanest for correctness validation on simulated data, since the
-      simulator's latent trajectory is defined per domain.
-  (B) per-cell + graph     -- evolve z [N,d] directly (higher ceiling).
-
-The ODE evolves a domain-state matrix z_state [n_domains, d] from t0 across the
-visible/target times; the decoder maps the per-cell latent (state broadcast to
-that time's cells) to expression.
-
-Two geometry regimes (selected by ``flowfunc``):
-  * path A (flowfunc=None): geometry is borrowed from the observed slice; the
-    decoded field is compared in gene space only (sinkhorn/sw/mmd on expr).
-  * path B (flowfunc given): a learned velocity field also evolves the cell
-    COORDINATES (Lagrangian, from the first visible slice's cells); the decoded
-    field is compared against observations with a JOINT fused-Sinkhorn surrogate
-    on ``cat([lam*coords, expr])``, which couples expression and geometry in one
-    transport problem. A kinetic-energy regularizer keeps the flow smooth (the
-    no-correspondence setting C1 leaves the flow otherwise under-determined).
-"""
+"""Stage 2 dual Neural ODE training with fused entropic optimal transport supervision."""
 from __future__ import annotations
 
 import numpy as np
@@ -33,7 +12,7 @@ from ..models.flow import integrate_coords, make_pcw_position
 
 
 def aggregate_domains(z, domain, n_domains):
-    """Mean-pool latent by domain. z [N,d], domain [N] -> [n_domains, d]."""
+    """Mean-pool per-cell tensor ``z`` ``(N, D)`` by integer ``domain`` ``(N,)`` into a domain matrix of shape ``(n_domains, D)``."""
     d = z.shape[1]
     out = torch.zeros(n_domains, d, device=z.device, dtype=z.dtype)
     cnt = torch.zeros(n_domains, 1, device=z.device, dtype=z.dtype)
@@ -55,7 +34,7 @@ def _aggregate_domains_nan(z, domain, n_domains):
 
 
 def _domain_centroids_nan_t(coords, domain, n_domains):
-    """Per-domain coordinate centroid [n_domains, C] (numpy), NaN for absent."""
+    """Compute per-domain spatial centroids ``(n_domains, C)`` as a NumPy array with ``NaN`` rows for absent domains."""
     coords = coords.detach().cpu().numpy()
     domain = domain.detach().cpu().numpy()
     C = coords.shape[1]
@@ -146,32 +125,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
                    log_every=50, phi_fn=None, anchor=True,
                    anchor_state=None, anchor_geom=None, verbose=True,
                    state_mode="domain", domain_ot=None, origin_mode="first"):
-    """Train the latent ODE (+ optional coordinate flow) to match the field.
-
-    latent_states: {t_idx: z [N_t,d]} from Stage 1 (encode_all).
-    visible_idx:   list of time indices the model may see (others held out).
-    time_points:   array of float times aligned with t_idx.
-    flowfunc:      VelocityFieldODE for path B (predict geometry); None = path A.
-
-    Loss terms:
-      * state-matching (w_state): the ODE trajectory must pass through the
-        encoder's aggregated latent state at each visible time. With a shared
-        amortized encoder these states are legitimate, directly-observed
-        targets, so this is the strongest and most direct learning signal for
-        the dynamics (avoids the ODE getting starved by a large recon term).
-      * path A: distribution OT/SW/MMD (w_ot/w_sw/w_mmd) on expression only.
-        path B: fused-Sinkhorn (w_fused) on cat([lam*coords, expr]) between the
-        model-flowed predicted cloud and the observed slice, + kinetic energy
-        (w_kin) on the velocity field.
-      * geometry state-matching (w_geom, path B): per-domain centroid of the
-        flowed cloud vs. the OBSERVED per-domain centroid at each visible time —
-        the flow analog of w_state, and the term that lets the velocity field
-        recover true motion instead of collapsing toward no-motion under C1.
-      * recon NLL (w_rec, small): anchors the decoder to the count likelihood.
-      * temporal smoothness (w_tv) of the latent trajectory.
-      * dropout BCE (w_dropout): per-gene binary classifier loss for zero
-        expression (NTF paradigm), with pos_weight from visible slices.
-    """
+    """Train Stage 2 latent transcriptional Neural ODE and optional spatial coordinate-flow Neural ODE."""
     if state_mode == "post_aggregate":
         state_mode = "cell"
     if state_mode not in ("domain", "cell"):
@@ -627,12 +581,7 @@ def train_dynamics(graphs, latent_states, encoder, decoder, odefunc: LatentODEFu
 @torch.no_grad()
 def predict_state(odefunc, z_state0, t_eval, device="cuda", phi_fn=None,
                   anchor_fn=None, dom_ids=None):
-    """Integrate to arbitrary times. Returns z_traj [len(t_eval), n_domains, d].
-
-    anchor_fn (optional): per-domain baseline latent velocity (residual mode);
-    MUST be passed at eval if the model was trained with an anchor, else the
-    integration runs the residual-only field and the prediction is meaningless.
-    """
+    """Integrate trained ``odefunc`` from initial state ``z_state0`` across ``t_eval`` without tracking gradients, returning ``(T, M, d_latent)``."""
     odefunc.eval()
     odefunc.set_context(phi_fn=phi_fn)
     odefunc.set_anchor(anchor_fn)

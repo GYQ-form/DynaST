@@ -1,13 +1,12 @@
-"""Stage 2 latent dynamics: a Neural ODE in the low-dimensional latent space.
+r"""Stage 2 continuous latent transcriptional dynamics via domain-conditioned Neural ODEs.
 
-  dz/dt = g_psi(z, phi(X,t), gamma(t), u(t))
+Models the time evolution of latent transcriptional states :math:`\mathbf{z}(t) \in \mathbb{R}^d`
+conditioned on Fourier time encodings :math:`\boldsymbol{\gamma}(t)` and learned
+anatomical-domain embeddings :math:`\mathbf{e}_d`:
 
-phi is the (Lagrangian) flowed coordinate, telling the dynamics "where the
-cell is now"; gamma(t) is a Fourier time encoding; u(t) is an optional
-perturbation input. Integrated with torchdiffeq.odeint.
+.. math::
 
-On simulated data with identity flow we can omit phi; with rotation+growth we
-feed the ground-truth (or Spateo-derived) flow.
+   \frac{d\mathbf{z}}{dt} = f_\theta\!\left(\mathbf{z}(t),\, t,\, \mathbf{e}_d\right).
 """
 from __future__ import annotations
 
@@ -24,11 +23,26 @@ except Exception:  # pragma: no cover
 
 
 class LatentODEFunc(nn.Module):
-    """The vector field g_psi. Callable as func(t, z) for odeint.
+    r"""Domain- and time-conditioned neural vector field :math:`f_\theta(\mathbf{z}, t, \mathbf{e}_d)` for ``torchdiffeq.odeint``.
 
-    Per-step context (phi, u) is set via ``set_context`` before integration
-    because torchdiffeq calls func(t, z) with only (t, z). ``phi_fn`` maps a
-    scalar t -> [.,C] coordinates; ``u_fn`` maps t -> [.,U] (or None).
+    Parameters
+    ----------
+    d_latent : int
+        Latent state dimension :math:`d`.
+    coord_dim : int, default=3
+        Spatial coordinate dimension :math:`C` when ``use_flow=True``.
+    hidden : int, default=128
+        Hidden width of the SiLU vector-field MLP.
+    n_freqs : int, default=8
+        Number of octave frequencies in the Fourier time encoding.
+    use_flow : bool, default=True
+        Condition latent velocity on concurrent spatial coordinates :math:`\mathbf{X}(t)`.
+    u_dim : int, default=0
+        Dimension of optional external control or perturbation input :math:`\mathbf{u}(t)`.
+    n_domains : int, default=0
+        Number of anatomical domains or spatial niches.
+    dom_emb_dim : int, default=0
+        Dimension of learned domain embeddings :math:`\mathbf{e}_d`.
     """
 
     def __init__(self, d_latent, coord_dim=3, hidden=128, n_freqs=8,
@@ -70,29 +84,47 @@ class LatentODEFunc(nn.Module):
         self._context_dom_ids = None
 
     def set_context(self, phi_fn=None, u_fn=None):
+        """Attach optional time-varying coordinate and perturbation callables prior to ODE integration.
+
+        Parameters
+        ----------
+        phi_fn : Callable[[torch.Tensor], torch.Tensor], optional
+            Callable mapping scalar time ``t`` to spatial coordinates of shape ``(N, coord_dim)``
+            when ``use_flow=True``.
+        u_fn : Callable[[torch.Tensor], torch.Tensor], optional
+            Callable mapping scalar time ``t`` to external perturbation features of shape ``(N, u_dim)``
+            when ``u_dim > 0``.
+        """
         self._phi_fn = phi_fn
         self._u_fn = u_fn
         return self
 
     def set_domain(self, dom_ids=None):
-        """Set row-aligned domain labels for particle-level integration.
+        """Bind row-aligned anatomical domain indices for particle-level integration.
 
-        With no explicit labels, a ``[n_domains, d]`` state keeps the historical
-        row ``d == domain d`` convention. Particle states instead pass one fixed
-        label per row; all particles still share this vector field.
+        Parameters
+        ----------
+        dom_ids : torch.Tensor, optional
+            Integer domain index tensor of shape ``(N,)``. Pass ``None`` when rows of
+            ``z`` already correspond 1-to-1 with ``0 .. n_domains - 1``.
         """
         self._context_dom_ids = (None if dom_ids is None else
                                   torch.as_tensor(dom_ids, dtype=torch.long))
         return self
 
     def set_anchor(self, anchor_fn=None):
-        """anchor_fn: callable t -> [n_domains, d] continuous per-domain baseline
-        latent POSITION (from ``make_pcw_position`` on the visible per-domain
-        latent states), or None. When set, the integrated state is the RESIDUAL R,
-        the conditioning state is base(t)+R, and the net returns dR/dt; the
-        ``integrate`` helper builds R0 and adds the base back. Zero net -> the
-        linear latent-interp baseline, preserved exactly by any solver. The base
-        is row-aligned with the [n_domains, d] domain-state matrix (no broadcast).
+        r"""Configure optional piecewise-linear anchor trajectory for residual ODE integration.
+
+        When an anchor trajectory :math:`\mathbf{b}(t)` is active, the solver integrates
+        the smooth residual :math:`\mathbf{R}(t) = \mathbf{z}(t) - \mathbf{b}(t)` with
+        :math:`d\mathbf{R}/dt = f_\theta(\mathbf{b}(t) + \mathbf{R}(t), t, \mathbf{e}_d)`
+        and reconstructs :math:`\mathbf{z}(t) = \mathbf{b}(t) + \mathbf{R}(t)`.
+
+        Parameters
+        ----------
+        anchor_fn : Callable[[torch.Tensor], torch.Tensor], optional
+            Baseline interpolator mapping scalar time ``t`` to anchor states of shape
+            ``(n_domains, d_latent)`` or ``(N, d_latent)``; pass ``None`` to disable.
         """
         self._anchor_fn = anchor_fn
         return self
@@ -102,6 +134,20 @@ class LatentODEFunc(nn.Module):
         # state is the RESIDUAL R; the conditioning state is z_cond = base(t) + R
         # and we RETURN dR/dt (== net output). Zero net -> R frozen -> z_cond
         # traces the continuous linear latent baseline exactly (solver-agnostic).
+        r"""Evaluate instantaneous latent time derivative :math:`d\mathbf{z}/dt` at scalar time ``t``.
+
+        Parameters
+        ----------
+        t : torch.Tensor
+            Scalar evaluation timestamp.
+        z : torch.Tensor
+            Current latent state (or residual state when anchored) of shape ``(M, d_latent)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Instantaneous latent velocity :math:`d\mathbf{z}/dt` of shape ``(M, d_latent)``.
+        """
         anchored = self._anchor_fn is not None
         if anchored:
             base = self._anchor_fn(t)                   # [n_domains, d]
@@ -134,14 +180,31 @@ class LatentODEFunc(nn.Module):
 
 def integrate(odefunc: LatentODEFunc, z0, t_eval, method="dopri5",
               adjoint=False, rtol=1e-4, atol=1e-5, dom_ids=None):
-    """Integrate the latent dynamics from z0 over the times in t_eval.
+    """Integrate latent transcriptional dynamics from initial state ``z0`` across increasing evaluation times ``t_eval``.
 
-    z0: [., d];  t_eval: 1-D tensor of times (must be increasing).
-    Returns z_traj [len(t_eval), ., d].
+    Parameters
+    ----------
+    odefunc : LatentODEFunc
+        Learned latent vector field.
+    z0 : torch.Tensor
+        Initial latent state at ``t_eval[0]`` of shape ``(N, d_latent)`` or ``(n_domains, d_latent)``.
+    t_eval : torch.Tensor
+        Strictly increasing 1D tensor of evaluation times of shape ``(T,)``.
+    method : str, default="dopri5"
+        ``torchdiffeq.odeint`` numerical solver name (e.g., ``"dopri5"``, ``"rk4"``).
+    adjoint : bool, default=False
+        Use memory-efficient adjoint backpropagation when ``True``.
+    rtol : float, default=1e-4
+        Relative solver tolerance.
+    atol : float, default=1e-5
+        Absolute solver tolerance.
+    dom_ids : torch.Tensor, optional
+        Per-row domain indices of shape ``(N,)`` for particle-level conditioning.
 
-    Anchored (residual) mode: if ``odefunc`` has an anchor set, the ODE integrates
-    the RESIDUAL about the continuous linear-interp base: R0 = z0 - base(t0),
-    integrate dR/dt, then add base(t) back. Zero net -> exact linear baseline.
+    Returns
+    -------
+    torch.Tensor
+        Integrated latent trajectory ``z_traj`` of shape ``(T, N, d_latent)`` or ``(T, n_domains, d_latent)``.
     """
     if odeint is None:
         raise ImportError("torchdiffeq is required for integrate()")

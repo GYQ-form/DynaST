@@ -1,19 +1,16 @@
-"""Stage 1/3 decoder: lightweight MLP head.
+r"""Stage 1 generative count and continuous expression decoders.
 
-Per the technical-route correction (sec. 5.2): the input is an information-rich
-latent z, so this is just an autoencoder inverse. We deliberately do NOT use
-NTF's hash-grid / PSF / heteroscedastic-variance machinery (that exists to solve
-the much harder bare-coordinate -> expression problem).
+Maps latent transcriptional states :math:`\mathbf{z} \in \mathbb{R}^d` back to
+gene-expression space under either probabilistic count likelihoods
+(``"ZINB"``, ``"NB"``, ``"Gaussian"``) or deterministic regression objectives
+(``"MSE"``, ``"Huber"``). Under the default zero-inflated negative binomial
+(``"ZINB"``) parameterization, per-cell library size :math:`s_i` scales the
+decoded rate :math:`\mu_{ig}`:
 
-Two decoder families, both selectable (do not delete one when comparing):
-  * probabilistic ("NB" / "ZINB" / "Gaussian"): trained by negative
-    log-likelihood; zero-inflation is a *data* property handled by the
-    likelihood, not decoder complexity.
-  * deterministic ("MSE" / "Huber"): a plain MLP with a point (softplus) output,
-    trained by a regression loss. No sampling randomness.
+.. math::
 
-Both expose a differentiable ``mean(out)`` (point estimate used by the
-distribution losses during training) and a no-grad ``expected(out)`` for eval.
+   p(x_{ig} \mid \mathbf{z}_i, s_i)
+   = \pi_{ig}\,\delta_0(x_{ig}) + (1 - \pi_{ig})\,\mathrm{NB}\!\left(x_{ig};\,\mu_{ig} s_i,\,\theta_g\right).
 """
 from __future__ import annotations
 
@@ -28,7 +25,22 @@ _DET = ("MSE", "Huber")
 
 
 def nb_log_prob(x, mu, theta):
-    """Negative-Binomial log-likelihood, elementwise. theta = dispersion (size)."""
+    r"""Elementwise negative-binomial log-likelihood :math:`\log \mathrm{NB}(x;\,\mu,\,\theta)`.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Observed non-negative counts of shape ``(N, G)``.
+    mu : torch.Tensor
+        Library-scaled mean parameter :math:`\mu > 0` of shape ``(N, G)``.
+    theta : torch.Tensor
+        Gene-specific inverse-dispersion parameter :math:`\theta > 0` broadcastable to ``(N, G)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Elementwise log-probabilities of shape ``(N, G)``.
+    """
     theta = theta + _EPS
     log_theta_mu = torch.log(theta + mu + _EPS)
     return (
@@ -39,13 +51,30 @@ def nb_log_prob(x, mu, theta):
 
 
 def zinb_log_prob(x, mu, theta, pi_logit):
-    """Zero-inflated NB log-likelihood. pi_logit: logit of the zero-inflation prob.
+    r"""Numerically stable zero-inflated negative-binomial log-likelihood.
 
-    Standard (scVI) numerically-stable form. Let s = softplus.
-    - ``x == 0``: ``logaddexp(pi_logit, nb_zero) - softplus(pi_logit)``
-    - ``x > 0``: ``-softplus(pi_logit) + nb_log_prob(x)``
+    Evaluates the piecewise log-density using the dropout logit ``pi_logit``:
 
-    where ``nb_zero`` is the NB log-probability evaluated at 0.
+    - For :math:`x = 0`: :math:`\operatorname{logaddexp}(\eta_\pi, \log \mathrm{NB}(0; \mu, \theta)) - \operatorname{softplus}(\eta_\pi)`
+    - For :math:`x > 0`: :math:`-\operatorname{softplus}(\eta_\pi) + \log \mathrm{NB}(x; \mu, \theta)`
+
+    where :math:`\eta_\pi` denotes ``pi_logit`` and :math:`\pi = \sigma(\eta_\pi)`.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Observed non-negative transcript counts of shape ``(N, G)``.
+    mu : torch.Tensor
+        Library-scaled negative-binomial mean :math:`\mu > 0` of shape ``(N, G)``.
+    theta : torch.Tensor
+        Gene-specific inverse-dispersion parameter :math:`\theta > 0` broadcastable to ``(N, G)``.
+    pi_logit : torch.Tensor
+        Zero-inflation dropout logits :math:`\eta_\pi` of shape ``(N, G)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Elementwise ZINB log-probabilities of shape ``(N, G)``.
     """
     theta = theta + _EPS
     log_theta_mu = torch.log(theta + mu + _EPS)
@@ -57,10 +86,26 @@ def zinb_log_prob(x, mu, theta, pi_logit):
 
 
 class ExpressionDecoder(nn.Module):
-    """Lightweight MLP decoder. ``likelihood`` selects the head/loss family.
+    """Multi-layer perceptron generative decoder supporting count and continuous likelihoods.
 
-    likelihood in {"NB","ZINB","Gaussian"} -> probabilistic (NLL training)
-    likelihood in {"MSE","Huber"}          -> deterministic (regression)
+    Parameters
+    ----------
+    d_latent : int
+        Input latent dimension :math:`d`.
+    n_genes : int
+        Number of output genes :math:`G`.
+    hidden : int, default=256
+        Hidden layer width.
+    likelihood : {"ZINB", "NB", "Gaussian", "MSE", "Huber"}, default="NB"
+        Output distribution or regression loss family.
+    depth : int, default=2
+        Number of hidden MLP layers.
+    use_dropout_head : bool, default=True
+        Include an auxiliary zero-expression classification head for continuous likelihoods.
+    n_batch : int, default=0
+        Optional number of batch embeddings for batch-conditioned decoding.
+    batch_emb_dim : int, default=0
+        Dimension of optional batch embeddings.
     """
 
     def __init__(self, d_latent, n_genes, hidden=256, likelihood="NB",
@@ -110,13 +155,23 @@ class ExpressionDecoder(nn.Module):
         return torch.cat([z, self.batch_emb(b_ids)], dim=-1)
 
     def forward(self, z, size_factor=None, b_idx=None):
-        """Decode latent z [.,d] -> distribution params.
+        r"""Decode latent states ``z`` of shape ``(N, d_latent)`` into distribution parameters.
 
-        size_factor [.,1] (optional): per-cell library size. For count
-        likelihoods (NB/ZINB) the softplus output is a normalized RATE and the
-        mean is scaled to count space as ``mu * size_factor`` (scVI paradigm),
-        so the head can be trained against RAW counts while the latent stays on
-        a normalized scale. None (simulated default) leaves mu unscaled.
+        Parameters
+        ----------
+        z : torch.Tensor
+            Latent transcriptional coordinates of shape ``(N, d_latent)``.
+        size_factor : torch.Tensor, optional
+            Per-cell library-size scaling factor of shape ``(N, 1)`` or ``(N,)``
+            multiplying the decoded normalized rate :math:`\mu`.
+        b_idx : int or torch.Tensor, optional
+            Optional batch index for batch-conditioned decoding.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            Dictionary of decoded parameters (``"mu"``, and where applicable
+            ``"theta"``, ``"pi_logit"``, ``"var"``, or ``"dropout_logit"``).
         """
         zc = self._condition(z, b_idx=b_idx)
         h = self.net(zc)
@@ -136,10 +191,19 @@ class ExpressionDecoder(nn.Module):
         return out
 
     def loss(self, out, x_obs):
-        """Training loss: NLL (probabilistic) or regression (deterministic).
+        """Compute negative log-likelihood or regression loss against observed expression.
 
-        Both are summed over genes then averaged over cells, to keep the
-        magnitude comparable across decoder families.
+        Parameters
+        ----------
+        out : dict[str, torch.Tensor]
+            Parameter dictionary produced by :meth:`forward`.
+        x_obs : torch.Tensor
+            Observed per-cell expression or raw count matrix of shape ``(N, G)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Scalar reconstruction loss summed across genes and averaged across cells.
         """
         mu = out["mu"]
         if self.likelihood == "NB":
@@ -159,8 +223,19 @@ class ExpressionDecoder(nn.Module):
         raise ValueError(self.likelihood)
 
     def mean(self, out):
-        """Differentiable point estimate (used by distribution losses in
-        training). For ZINB the mean is (1-pi)*mu; otherwise mu."""
+        r"""Return differentiable expected expression from decoded distribution parameters.
+
+        Parameters
+        ----------
+        out : dict[str, torch.Tensor]
+            Parameter dictionary produced by :meth:`forward`.
+
+        Returns
+        -------
+        torch.Tensor
+            Expected expression matrix of shape ``(N, G)`` (:math:`(1 - \pi)\mu` for
+            ``"ZINB"``, :math:`\mu` otherwise).
+        """
         mu = out["mu"]
         if self.likelihood == "ZINB":
             return (1.0 - torch.sigmoid(out["pi_logit"])) * mu
@@ -168,11 +243,17 @@ class ExpressionDecoder(nn.Module):
 
     @torch.no_grad()
     def expected(self, out):
-        """No-grad point estimate for evaluation/inference.
+        """Return detached evaluation-time point estimate of gene expression.
 
-        If dropout head is enabled, apply the learned dropout mask: cells with
-        predicted dropout prob < 0.5 keep their expression, others are zeroed
-        (NTF paradigm).
+        Parameters
+        ----------
+        out : dict[str, torch.Tensor]
+            Parameter dictionary produced by :meth:`forward`.
+
+        Returns
+        -------
+        torch.Tensor
+            Detached expected expression matrix of shape ``(N, G)``.
         """
         mu = self.mean(out)
         if self.use_dropout_head and "dropout_logits" in out:

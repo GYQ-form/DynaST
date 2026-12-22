@@ -1,4 +1,9 @@
-"""SPAC-seq tumor CRISPR-screen analysis helpers for DynaST."""
+r"""Domain-specific SPAC-seq spatial CRISPR tumor microenvironment analysis utilities (``dynast.contrib.spac_seq``).
+
+Provides anatomical niche and immune-zone mappings (``N1-N12``), NMF gene-program
+projection (``GP1-GP6``), trajectory ``[0, 1]`` amplitude normalization, and
+half-amplitude active persistence window (:math:`\text{score} \ge 0.5`) quantification.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -45,7 +50,18 @@ PROGRAM_NAMES = {
 
 
 def niche_label(domain: int | str) -> str:
-    """Return the anatomical niche label for a SPAC-seq domain index or code."""
+    """Map a SPAC-seq integer domain index or ``"niche_k"`` code to its anatomical niche label.
+
+    Parameters
+    ----------
+    domain : int or str
+        Zero-based niche index (``0..11``) or string code (e.g., ``"niche_3"``).
+
+    Returns
+    -------
+    str
+        Human-readable niche label (e.g., ``"N4 Parenchyma antigen presentation"``).
+    """
     if isinstance(domain, str) and domain.startswith("niche_"):
         domain = int(domain.split("_")[1])
     return NICHE_LABELS.get(int(domain), f"Unmapped niche {domain}")
@@ -55,7 +71,18 @@ from .spac_story_timing import threshold_activation_intervals  # noqa: F401
 
 
 def normalize_01(values: np.ndarray) -> np.ndarray:
-    """Min-max normalize a 1D curve onto [0, 1]."""
+    """Min-max scale a 1D trajectory onto ``[0, 1]`` for half-amplitude persistence analysis.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        1D numeric array of program scores along developmental days.
+
+    Returns
+    -------
+    numpy.ndarray
+        Min-max normalized array in ``[0, 1]`` (all zeros if ``values`` is constant).
+    """
     v = np.asarray(values, dtype=float)
     lo, hi = np.nanmin(v), np.nanmax(v)
     if hi - lo <= 1e-12:
@@ -71,7 +98,27 @@ def compute_half_amplitude_windows(
     group_cols: tuple[str, ...] = ("niche", "program"),
     threshold: float = 0.5,
 ) -> pd.DataFrame:
-    """Compute half-amplitude active persistence duration and peak day per trajectory."""
+    """Compute half-amplitude active persistence durations and peak timestamps across grouped trajectories.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Tidy trajectory table containing time, score, and grouping columns.
+    time_col : str, default="time_day"
+        Column holding numeric timestamps (in days).
+    score_col : str, default="score"
+        Column holding raw or normalized program expression scores.
+    group_cols : tuple[str, ...], default=("niche", "program")
+        Columns defining individual trajectories (e.g., ``("guide", "niche", "program")``).
+    threshold : float, default=0.5
+        Normalized amplitude threshold defining active persistence intervals.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Summary table with ``peak_day``, ``active_duration_days``, ``n_windows``,
+        and formatted ``intervals`` per group.
+    """
     rows = []
     for keys, sub in df.groupby(list(group_cols), sort=True):
         if not isinstance(keys, tuple):
@@ -100,9 +147,24 @@ def score_programs(
     genes: list[str],
     loadings_df: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Project log1p(CPM) expression onto NMF gene-program loadings.
+    r"""Project :math:`\log(1 + \mathrm{CPM})` expression matrices onto non-negative matrix factorization (NMF) program loadings.
 
-    Matches the manuscript definition: ``score_p = sum(w_{pg} * x_g) / sum(|w_{pg}|)``.
+    Evaluates :math:`s_{ip} = \sum_g w_{pg} x_{ig} / \sum_g |w_{pg}|` over shared genes.
+
+    Parameters
+    ----------
+    expr_matrix : numpy.ndarray
+        Log-normalized cell/bin-by-gene expression matrix of shape ``(N, G)``.
+    genes : list[str]
+        Ordered gene symbols corresponding to the ``G`` columns of ``expr_matrix``.
+    loadings_df : pandas.DataFrame
+        NMF loading matrix indexed by gene (or containing a ``"gene"`` column) with
+        ``GP*`` loading columns.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Cell/bin-by-program score table of shape ``(N, n_programs)``.
     """
     gene_pos = {g: i for i, g in enumerate(genes)}
     gp_cols = [c for c in loadings_df.columns if c.startswith("GP")]

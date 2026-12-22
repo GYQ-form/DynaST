@@ -31,7 +31,7 @@ Console entry points are installed automatically:
 
 ```bash
 dynast-sim --setting corr_sine_twist --mode interp --decoder ZINB --save_checkpoint
-dynast-train --dataset drosophila --path B --decoder ZINB --no_loto --save_checkpoint
+dynast-train --dataset drosophila --decoder ZINB --no_loto --save_checkpoint
 dynast-predict --checkpoint path/to/ckpt --t_eval "15,18,21,...,96" --out_dir dense_out/
 dynast-viewer --help
 ```

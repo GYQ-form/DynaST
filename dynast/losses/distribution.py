@@ -1,14 +1,10 @@
-"""Distribution-level losses for the no-pointwise-correspondence setting (C1).
+"""Distribution-level optimal transport and discrepancy losses for unpaired temporal snapshots.
 
-Because different time points are different individuals, we supervise with
-distribution / OT metrics rather than per-spot MSE:
-  * sinkhorn_ot   : entropic-regularized OT (uses POT if available, else a
-                    self-contained Sinkhorn fallback)
-  * sliced_wasserstein : cheap marginal OT via random 1-D projections
-  * mmd_rbf       : maximum mean discrepancy with an RBF kernel
-  * morans_i      : spatial autocorrelation, for a structure-consistency term
-
-OT appears in the training loss only; inference is OT-free.
+Because destructive spatial transcriptomics assays profile distinct specimens at
+each time point without cell-to-cell correspondence, DynaST supervises predicted
+populations at the distribution level via entropic Sinkhorn optimal transport,
+sliced Wasserstein projections, radial-basis-function maximum mean discrepancy,
+and spatial autocorrelation consistency.
 """
 from __future__ import annotations
 
@@ -27,10 +23,26 @@ def _pairwise_sqdist(x, y):
 
 
 def sinkhorn_ot(x, y, eps=0.1, max_iter=100, p=2):
-    """Entropic OT distance between empirical samples x [n,d], y [m,d].
+    r"""Entropic-regularized optimal transport distance between empirical point clouds.
 
-    Uniform marginals. Uses POT's stabilized sinkhorn2 when available
-    (keeps gradients), otherwise a compact log-domain Sinkhorn.
+    Parameters
+    ----------
+    x : torch.Tensor
+        Source feature matrix of shape ``(N, D)``.
+    y : torch.Tensor
+        Target feature matrix of shape ``(M, D)``.
+    eps : float, default=0.1
+        Entropic regularization strength :math:`\varepsilon` applied to max-normalized
+        squared Euclidean cost.
+    max_iter : int, default=100
+        Maximum Sinkhorn-Knopp scaling iterations.
+    p : int, default=2
+        Ground-cost exponent (:math:`p = 2` corresponds to squared Euclidean cost).
+
+    Returns
+    -------
+    torch.Tensor
+        Differentiable scalar entropic optimal transport loss.
     """
     n, m = x.shape[0], y.shape[0]
     a = torch.full((n,), 1.0 / n, device=x.device, dtype=x.dtype)
@@ -52,8 +64,24 @@ def sinkhorn_ot(x, y, eps=0.1, max_iter=100, p=2):
 
 
 def sliced_wasserstein(x, y, n_proj=64, p=2):
-    """Sliced-Wasserstein distance: average 1-D Wasserstein over random
-    projections. x [n,d], y [m,d]. Cheap and differentiable."""
+    """Differentiable sliced Wasserstein distance averaged over random 1D unit projections.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Source feature matrix of shape ``(N, D)``.
+    y : torch.Tensor
+        Target feature matrix of shape ``(M, D)``.
+    n_proj : int, default=64
+        Number of random unit-sphere projection directions sampled per evaluation.
+    p : int, default=2
+        Order :math:`p` of the 1D Wasserstein distance (:math:`W_p`).
+
+    Returns
+    -------
+    torch.Tensor
+        Differentiable scalar :math:`p`-sliced Wasserstein distance.
+    """
     d = x.shape[1]
     theta = torch.randn(d, n_proj, device=x.device, dtype=x.dtype)
     theta = theta / theta.norm(dim=0, keepdim=True)
@@ -81,7 +109,22 @@ def _quantile_interp(sorted_vals, q):
 
 
 def mmd_rbf(x, y, sigmas=(1.0, 2.0, 5.0, 10.0)):
-    """RBF-kernel MMD^2 between x [n,d], y [m,d] (multi-bandwidth)."""
+    r"""Multi-bandwidth radial-basis-function squared maximum mean discrepancy (:math:`\mathrm{MMD}^2`).
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Source feature matrix of shape ``(N, D)``.
+    y : torch.Tensor
+        Target feature matrix of shape ``(M, D)``.
+    sigmas : Sequence[float], default=(1.0, 2.0, 5.0, 10.0)
+        Gaussian kernel bandwidth multipliers :math:`\sigma` averaged in the multi-scale RBF kernel.
+
+    Returns
+    -------
+    torch.Tensor
+        Differentiable scalar :math:`\mathrm{MMD}^2` discrepancy.
+    """
     xx = _pairwise_sqdist(x, x)
     yy = _pairwise_sqdist(y, y)
     xy = _pairwise_sqdist(x, y)
@@ -94,10 +137,19 @@ def mmd_rbf(x, y, sigmas=(1.0, 2.0, 5.0, 10.0)):
 
 
 def morans_i(expr, knn_idx):
-    """Mean Moran's I across genes for spatial-structure consistency.
+    """Mean Moran's :math:`I` spatial autocorrelation averaged across all genes.
 
-    expr [N,G], knn_idx [N,k] (binary adjacency via KNN). Returns scalar
-    (mean over genes). Used as ``|I_pred - I_true|`` in the loss.
+    Parameters
+    ----------
+    expr : torch.Tensor
+        Gene expression matrix of shape ``(N, G)``.
+    knn_idx : torch.Tensor
+        Spatial nearest-neighbor index tensor of shape ``(N, k)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar mean Moran's :math:`I` across the :math:`G` genes.
     """
     N, G = expr.shape
     x = expr - expr.mean(0, keepdim=True)

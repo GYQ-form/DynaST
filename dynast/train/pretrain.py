@@ -1,10 +1,4 @@
-"""Stage 1 pretraining: spatial autoencoder (encoder + lightweight decoder).
-
-This is "spatial self-encoding" with no time component, so it is
-embarrassingly parallel across time points and uses shared (amortized)
-weights, giving a latent space that is comparable across time points for
-Stage 2 to learn dynamics on.
-"""
+"""Stage 1 variational autoencoder pretraining across pooled spatial snapshots."""
 from __future__ import annotations
 
 import torch
@@ -15,12 +9,13 @@ from ..models.encoder import SpatialEncoder
 
 
 def spatial_smoothness(z, knn_idx):
-    """||z_i - mean_{j in knn} z_j||^2 — encourage spatially smooth latent."""
+    r"""Local neighborhood smoothness penalty :math:`\mathbb{E}_i \lVert \mathbf{z}_i - \frac{1}{k}\sum_{j \in \mathcal{N}(i)} \mathbf{z}_j \rVert_2^2`."""
     z_nbr = z[knn_idx].mean(1)
     return ((z - z_nbr) ** 2).sum(-1).mean()
 
 
 def kl_normal(mu, logvar):
+    r"""Closed-form KL divergence :math:`D_{\mathrm{KL}}(\mathcal{N}(\boldsymbol{\mu}, \operatorname{diag}(\boldsymbol{\sigma}^2)) \parallel \mathcal{N}(\mathbf{0}, \mathbf{I}))` averaged over cells."""
     return -0.5 * (1 + logvar - mu.pow(2) - logvar.exp()).sum(-1).mean()
 
 
@@ -30,13 +25,7 @@ def pretrain_autoencoder_minibatch(graphs, encoder, decoder, *, epochs=300,
                                    w_kl=1e-3, kl_warmup_epochs=0, w_dropout=0.0,
                                    device="cuda", seed=0, log_every=50,
                                    verbose=True):
-    """Random minibatch Stage-1 training for graph-free encoders.
-
-    This mirrors the standalone Stage-1 LOTO search setting:
-    full-data minibatch training, scVI-style KL warmup, optional dropout head,
-    and timepoint labels reused as batch ids when the decoder is batch-
-    conditioned.
-    """
+    """Minibatch Stage 1 count-VAE training for :class:`~dynast.models.encoder.FeedForwardEncoder`."""
     encoder.to(device)
     decoder.to(device)
     xs, sf, tids = [], [], []
@@ -112,24 +101,7 @@ def pretrain_autoencoder(graphs, encoder: SpatialEncoder,
                          w_smooth=0.1, w_kl=1e-3, w_dropout=0.0, device="cuda",
                          log_every=50, verbose=True, lr_schedule="none",
                          weight_decay=0.0, min_lr_ratio=0.02, kl_warmup_epochs=0):
-    """Stage-1 autoencoder pretraining.
-
-    lr_schedule: "none" (constant, original behavior) or "cosine" (anneal lr
-    from ``lr`` down to ``lr * min_lr_ratio`` over ``epochs``). On the harder
-    G>>d_latent compression the constant-lr/fixed-epoch default under-converges,
-    leaving a noisy cross-time latent (the Stage-2 ODE target); cosine annealing
-    + a longer budget + light weight decay tightens it.
-
-    kl_warmup_epochs: scVI-style linear KL annealing. When >0 (and the encoder
-    is variational) the KL weight ramps 0 -> ``w_kl`` over the first
-    ``kl_warmup_epochs`` epochs. This avoids early posterior collapse: a full KL
-    from epoch 0 pushes the posterior to the prior before the decoder can use z,
-    so the latent goes uninformative. Standard for VAE/scVI count autoencoders.
-
-    w_dropout: weight for the dropout BCE loss (NTF paradigm). When >0 and the
-    decoder has a dropout head, trains a per-gene binary classifier to predict
-    whether a cell should have zero expression (target=1 if expr==0).
-    """
+    """Full-snapshot Stage 1 pretraining supporting optional local k-NN smoothness regularization for :class:`~dynast.models.encoder.SpatialEncoder`."""
     encoder.to(device)
     decoder.to(device)
     graphs = [g.to(device) for g in graphs]
@@ -200,11 +172,7 @@ def pretrain_autoencoder(graphs, encoder: SpatialEncoder,
 
 @torch.no_grad()
 def encode_all(graphs, encoder, device="cuda", use_mu=False):
-    """Return per-time-point latent tensors {t_idx: z_or_mu [N_t, d]}.
-
-    use_mu=True makes variational encoders return the posterior mean, which is
-    the deterministic Stage-2 latent used by default after the requested change.
-    """
+    """Encode every snapshot in ``graphs`` into a dictionary ``{t_idx: z}`` of latent tensors of shape ``(N_t, d_latent)``."""
     encoder.eval()
     out = {}
     for g in graphs:

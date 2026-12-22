@@ -55,7 +55,7 @@ losses, domain analysis utilities, and CLIs.
    central-before-peripheral neuronal heterochrony and intra-compartmental
    superficial-to-deep differentiation conveyor belts in true 3D coordinates.
 3. **Kinetic persistence & baseline-subtracted perturbations** — distinguish
-   pre-existing mutant baselines from dynamic pathology (`ΔΔ = Δgap − ΔS0`) and
+   pre-existing mutant baselines from dynamic pathology ($\Delta\Delta = \Delta_{\mathrm{gap}} - \Delta_{S_0}$) and
    quantify how immune CRISPR perturbations rewrite multi-day niche persistence.
 
 ```{toctree}

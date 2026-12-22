@@ -9,7 +9,7 @@ import torch
 
 
 def set_seed(seed: int = 7) -> None:
-    """Reproducibility. Mirrors SpaLP.utils.set_seed."""
+    """Seed Python, NumPy, and PyTorch random number generators for deterministic execution."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -33,11 +33,7 @@ def get_device(prefer: str | None = None) -> torch.device:
 
 
 class FourierFeatures(torch.nn.Module):
-    """Map a scalar time t -> [sin(2^i pi t), cos(2^i pi t)] features.
-
-    Output dim = 2 * n_freqs (+1 if include_input). Used to condition the
-    latent ODE on continuous time (pseudocode sec. 3.2, gamma(t)).
-    """
+    r"""Project scalar time :math:`t` onto multi-frequency sinusoidal encodings :math:`[\sin(2^k \pi t), \cos(2^k \pi t)]_{k=0}^{K-1}`."""
 
     def __init__(self, n_freqs: int = 8, include_input: bool = True):
         super().__init__()

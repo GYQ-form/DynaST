@@ -1,24 +1,4 @@
-"""Real-data loader: drosophila 4D dataset -> the simulate_4d_st contract.
-
-Produces a list of per-period AnnData objects whose fields match what the
-simulator emits, so ``build_graph`` / training / evaluation run unchanged
-(design §2). Coordinates come from the cross-period registration cache written
-by ``align_drosophila`` (run that first); expression/counts/annotation come from
-the raw h5ad.
-
-Per-period AnnData:
-  .X                  [N,G]   raw counts (decoder NB/ZINB target)
-  .obsm['feat']       [N,G]   log1p-normalized features (encoder input)
-  .obsm['spatial']    [N,3]   registered coordinates (common cross-period frame)
-  .obs['domain']      int     merged-annotation -> global integer (time-consistent)
-  .obs['time']        float   developmental time (hours, unequal axis)
-  .obs['time_idx']    int     developmental order
-  .obs['size_factor'] float   per-cell library size / global median
-
-The HVG/gene set is the cross-period gene-symbol intersection, optionally
-reduced to the top-``n_hvg`` highly variable genes; the SAME gene set is used
-for both ``feat`` and ``X`` so the two stay column-aligned.
-"""
+"""Registered Flysta3D Drosophila 4D dataset loader producing time-ordered ``AnnData`` snapshots."""
 from __future__ import annotations
 
 import json
@@ -119,63 +99,7 @@ def load_drosophila(periods=None, *, n_hvg=2000, max_cells_per_period=None,
                     normalize_coords=False,
                     align_domain_cells=False,
                     verbose=True):
-    """Load the registered drosophila periods as the simulate_4d_st contract.
-
-    Parameters
-    ----------
-    periods : list[str] | None
-        Subset / order of developmental periods (default: all five in time
-        order).
-    n_hvg : int | None
-        Reduce to the top-n highly variable genes (computed on the pooled
-        normalized features over the gene intersection). None keeps the full
-        intersection. Ignored when ``gene_subset`` is given.
-    gene_subset : list[str] | None
-        Explicit gene-symbol whitelist. When given, the gene set is restricted
-        to exactly these symbols (in the order given, missing ones dropped),
-        BYPASSING HVG selection. Used to feed the model a curated panel (e.g.
-        the top-k genes by a prior run's per-gene metric).
-    gene_strategy : {"hvg", "marker_hvg"}
-        ``hvg`` is the legacy path. ``marker_hvg`` first restricts genes to the
-        genes with nonzero-expression fraction > ``expr_prop_min``, then selects
-        domain markers plus HVGs until ``n_input_genes`` genes are reached.
-    force_genes : list[str] | None
-        Gene symbols that should be included before marker/HVG fill whenever
-        they are present in the cross-period gene intersection. Forced genes do
-        not need to pass the expression-proportion candidate threshold.
-    max_cells_per_period : int | None
-        Random subsample cap per period (scale control; design §5). None keeps
-        all cells.
-    min_domain_cells : int
-        Domains with fewer than this many cells (pooled over all periods) are
-        dropped from the global vocabulary (sparse-domain guard, design §7).
-    filter_common_domains : bool
-        Keep only domains present in every requested period, then build a
-        compact shared domain vocabulary from that intersection.
-    normalize_coords : bool
-        Normalize each period's coordinates independently to [0, 1]^C and store
-        the original coordinate scaling in ``meta['spatial_scaling']``.
-    align_domain_cells : bool
-        Align cell counts per domain to the reference period (first period,
-        typically E14-16h). Domains with more cells than the reference are
-        downsampled; domains with fewer cells are kept unchanged.
-    use_cache : bool
-        Use / build the sparse processed cache (avoids re-reading the GB-scale
-        dense h5ads on every call).
-    normalize_time : bool
-        Rescale the developmental hour axis (15..96) to [0, 1] while PRESERVING
-        the unequal spacing. The raw hour span (~81 units) makes the adaptive
-        Neural-ODE integrator take a huge number of steps and pushes the
-        ``2^i*pi*t`` Fourier time features into a pathological range; the [0,1]
-        axis matches the regime the model/integrator were tuned for on
-        simulated data. ``meta['time_points_raw']`` keeps the original hours.
-
-    Returns
-    -------
-    (adatas, meta) where adatas is a list aligned with ``periods`` and meta
-    holds {'time_points', 'time_points_raw', 'domain_names', 'n_domains',
-    'genes'}.
-    """
+    """Load registered Flysta3D developmental stages into ``(adatas, meta)`` with shared gene panel and consistent anatomical domain vocabulary."""
     if ad is None or sc is None or sp is None:
         raise ImportError("anndata + scanpy + scipy are required for load_drosophila")
     periods = periods or list(PERIOD_FILES)
@@ -409,12 +333,7 @@ def align_domain_cells_to_reference(adatas, *, reference_idx=0, seed=0,
 
 
 def normalize_coordinates(adatas, *, obsm_key="spatial", verbose=True):
-    """Normalize each period's coordinates to [0, 1]^C.
-
-    Returns a copied AnnData list and per-period scaling dictionaries. The
-    scaling stores original-coordinate ``mins`` and ``ranges`` so evaluation can
-    map predicted normalized coordinates back to the held-out period's scale.
-    """
+    """Independently normalize each snapshot's spatial coordinates onto ``[0, 1]^C`` and record inverse scaling parameters."""
     out = []
     scaling = []
     for i, a in enumerate(adatas):

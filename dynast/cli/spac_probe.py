@@ -1,10 +1,4 @@
-"""Model-independent three-point probe for the SPAC-seq tumour data.
-
-This script deliberately does not use DynaST.  It scores gene sets after
-slice-local library-size normalisation and summarises Day4/7/10 trajectories
-over radial shells and cross-day-stable niches.  The built-in sets are marker
-sets assembled for this probe; they are not the NMF programs from the paper.
-"""
+"""Observed slice-level gene-set scoring utility for longitudinal SPAC-seq tumor sections."""
 from __future__ import annotations
 
 import argparse
@@ -101,7 +95,7 @@ def assign_quantile_shells(depth: np.ndarray, n_shells: int) -> np.ndarray:
 
 
 def load_programs(path: str | Path | None) -> tuple[dict[str, dict[str, float]], str]:
-    """Read ``program,gene[,weight]`` CSV/TSV or return built-in markers."""
+    """Load ``program,gene[,weight]`` table from CSV/TSV or return default marker gene sets."""
     if path is None:
         programs = {p: {g: 1.0 for g in genes}
                     for p, genes in BUILTIN_PROGRAMS.items()}

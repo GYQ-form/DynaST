@@ -1,19 +1,4 @@
-"""h5ad (AnnData) I/O helpers for the 3D viewer.
-
-Two flavours of file feed the viewer, both AnnData:
-
-* **result** — one LOTO prediction holding three sources stacked along obs,
-  distinguished by ``obs['source'] in {truth, model, baseline}``.  X is the
-  per-cell expression (top genes used in eval); ``obsm['spatial']`` the (N,3)
-  coords; ``obs['domain']`` the domain annotation.
-* **raw** — an ordinary spatial-omics AnnData (e.g. the drosophila stereo-seq
-  h5ad): one implicit source, ``obsm['spatial']`` coords, an annotation column
-  in ``obs``, var_names = genes.  Nothing to convert; the viewer reads it
-  directly.
-
-``prediction_arrays_to_adata`` turns the arrays saved in ``loto_prediction.npz``
-into the result-flavour AnnData so old runs can be visualised without retraining.
-"""
+"""Compressed ``AnnData`` (``.h5ad``) serialization helpers for 4D trajectories and held-out LOTO predictions."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,7 +28,7 @@ _COMPRESSION_OPTS = 4
 
 def write_adata(adata, path: "str | Path", compression: "str | None" = _COMPRESSION,
                 compression_opts=_COMPRESSION_OPTS) -> Path:
-    """Write an AnnData to ``path`` with compression on by default."""
+    """Write an ``AnnData`` object to ``path`` with gzip compression enabled by default."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     adata.write_h5ad(path, compression=compression,
@@ -52,12 +37,7 @@ def write_adata(adata, path: "str | Path", compression: "str | None" = _COMPRESS
 
 
 def prediction_arrays_to_adata(arrays: dict):
-    """Stack the present LOTO sources into one result-flavour AnnData.
-
-    ``arrays`` is the dict written to ``loto_prediction.npz`` (already loaded,
-    keys mapped to numpy arrays).  Sources with all three required keys present
-    are concatenated along obs; each cell carries ``obs['source']`` (truth /
-    model / baseline) and ``obs['domain']`` (the resolved annotation string).
+    """Assemble ``loto_prediction.npz`` arrays (``truth``, ``model``, ``baseline``) into a unified ``AnnData`` annotated via ``obs["source"]``.
     """
     import anndata as ad
     import pandas as pd
@@ -117,7 +97,7 @@ def prediction_arrays_to_adata(arrays: dict):
 
 
 def npz_to_h5ad(npz_path: str | Path, h5ad_path: str | Path | None = None) -> Path:
-    """Convert one ``loto_prediction.npz`` to a result-flavour h5ad on disk."""
+    """Convert a saved ``loto_prediction.npz`` archive on disk into a compressed ``.h5ad`` file."""
     npz_path = Path(npz_path)
     if h5ad_path is None:
         h5ad_path = npz_path.with_suffix(".h5ad")
@@ -129,19 +109,7 @@ def npz_to_h5ad(npz_path: str | Path, h5ad_path: str | Path | None = None) -> Pa
 
 
 def aligned_period_to_adata(period: str, data_root: "Path | None" = None):
-    """Build a raw-flavour AnnData for one registered (aligned) period.
-
-    Joins three row-aligned caches under ``data/real/drosophila`` (same cells,
-    same order):
-
-        * ``aligned/<period>.npz``        — registered coords ``spatial`` (N,3)
-                                            and pre-registration ``spatial_raw``
-        * ``processed/<period>_Xn.npz``   — normalised expression (CSR, 11703
-                                            genes = ``intersection.json`` order)
-        * ``processed/<period>_meta.npz`` — domain annotation ``ann``
-
-    Both coordinate frames are exposed: ``obsm['spatial']`` (registered) and
-    ``obsm['spatial_raw']`` (raw) — switch with the viewer's ``--obsm`` flag.
+    """Construct a registered ``AnnData`` snapshot for ``period`` exposing both aligned ``obsm["spatial"]`` and raw ``obsm["spatial_raw"]`` coordinates.
     """
     import json
 
@@ -171,13 +139,7 @@ def aligned_period_to_adata(period: str, data_root: "Path | None" = None):
 
 def save_aligned_h5ad(period: str, data_root: "Path | None" = None,
                       out_path: "str | Path | None" = None) -> Path:
-    """Persist one registered period as a self-contained, compressed h5ad.
-
-    Writes ``aligned/<period>.h5ad`` by default — one file per spatiotemporal
-    slice, carrying expression + domain + both coordinate frames, so the viewer
-    just reads it directly (``--h5ad``).  Generic: nothing here is drosophila-
-    specific beyond where the source caches live.
-    """
+    """Export a single registered developmental period as a self-contained compressed ``.h5ad`` file."""
     if data_root is None:
         from dynast.utils import data_dir
         data_root = data_dir() / "real" / "drosophila"
@@ -189,7 +151,7 @@ def save_aligned_h5ad(period: str, data_root: "Path | None" = None,
 
 
 def save_all_aligned_h5ad(periods=None, data_root: "Path | None" = None):
-    """Persist every registered period to its own h5ad; returns the paths."""
+    """Export all registered developmental periods to individual ``.h5ad`` files and return their paths."""
     import json
 
     if data_root is None:
@@ -208,7 +170,7 @@ def save_all_aligned_h5ad(periods=None, data_root: "Path | None" = None):
 
 
 def main():
-    """CLI: pre-save aligned periods as compressed h5ad for the viewer."""
+    """Command-line entry point to export registered periods as compressed ``.h5ad`` files."""
     import argparse
 
     ap = argparse.ArgumentParser(

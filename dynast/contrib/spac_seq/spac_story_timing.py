@@ -1,4 +1,4 @@
-"""Half-amplitude persistence and peak-timing utilities for SPAC-seq trajectories."""
+"""Exact linear-crossing interval solver for half-amplitude active persistence clocks."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,7 +11,22 @@ PRIMARY_CELL_RUN = "cell_niche10_zinb_s20260810"
 
 
 def earliest_global_max(time: np.ndarray, values: np.ndarray) -> tuple[float, int]:
-    """Return the earliest time attaining the global maximum and its tie count."""
+    """Return the earliest timestamp attaining the global trajectory maximum and its tie count.
+
+    Parameters
+    ----------
+    time : numpy.ndarray
+        1D array of developmental timestamps (e.g., days post T-cell transfer).
+    values : numpy.ndarray
+        1D array of trajectory scores evaluated at ``time``.
+
+    Returns
+    -------
+    peak_time : float
+        Earliest timestamp achieving ``max(values)`` (``NaN`` if no finite entries exist).
+    tie_count : int
+        Number of grid points tied at the global maximum.
+    """
     time = np.asarray(time, dtype=float)
     values = np.asarray(values, dtype=float)
     valid = np.isfinite(time) & np.isfinite(values)
@@ -28,11 +43,24 @@ def earliest_global_max(time: np.ndarray, values: np.ndarray) -> tuple[float, in
 def threshold_activation_intervals(
     time: np.ndarray, values: np.ndarray, threshold: float
 ) -> list[tuple[float, float]]:
-    """Return all continuous intervals where a piecewise-linear curve is active.
+    """Compute exact contiguous time intervals where a 1D curve equals or exceeds ``threshold``.
 
-    Activation is defined as ``value >= threshold``.  Finite adjacent samples
-    are joined by linear interpolation at threshold crossings, and adjacent
-    pieces are merged so repeated activation windows remain distinguishable.
+    Uses linear interpolation at threshold crossings so active persistence durations vary
+    continuously rather than snapping to discrete grid steps.
+
+    Parameters
+    ----------
+    time : Sequence[float] or numpy.ndarray
+        Strictly increasing 1D array of evaluation timestamps of shape ``(T,)``.
+    values : Sequence[float] or numpy.ndarray
+        1D trajectory values evaluated at ``time`` of shape ``(T,)``.
+    threshold : float
+        Activation threshold above which the trajectory is considered active (typically ``0.5``).
+
+    Returns
+    -------
+    list[tuple[float, float]]
+        Ordered list of ``(t_start, t_end)`` active persistence intervals.
     """
     time = np.asarray(time, dtype=float)
     values = np.asarray(values, dtype=float)
@@ -73,7 +101,23 @@ def threshold_activation_intervals(
 def threshold_activation_summary(
     time: np.ndarray, values: np.ndarray, threshold: float
 ) -> dict[str, float | int | bool]:
-    """Summarize cumulative activation duration and boundary/fragment metadata."""
+    """Summarize contiguous threshold-activation intervals, total active duration, and onset/offset times.
+
+    Parameters
+    ----------
+    time : Sequence[float] or numpy.ndarray
+        Strictly increasing 1D array of evaluation timestamps of shape ``(T,)``.
+    values : Sequence[float] or numpy.ndarray
+        1D trajectory values evaluated at ``time`` of shape ``(T,)``.
+    threshold : float
+        Activation threshold defining active persistence windows.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary summarizing active intervals, total active duration, number of
+        active bouts, first onset timestamp, and final offset timestamp.
+    """
     time = np.asarray(time, dtype=float)
     values = np.asarray(values, dtype=float)
     finite_pairs = np.isfinite(time) & np.isfinite(values)

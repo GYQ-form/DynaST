@@ -1,37 +1,4 @@
-"""Cross-period rigid+mirror registration for the drosophila 4D dataset.
-
-Why this exists (design §1.4): the five drosophila periods are each internally
-3D-aligned (slices stacked), but their coordinate FRAMES are not comparable
-across periods — the A-P long axis lands on different axes, anterior/posterior
-polarity flips, the xy scale differs ~7x, and z is not centered. Feeding those
-raw coordinates to the coordinate-flow ODE would make it learn frame
-rotation/flip/scale as if it were biological motion, poisoning the one
-structure-free advantage we are betting on (geometric extrapolation).
-
-This module estimates ONE similarity transform per period (isotropic scale +
-2D rotation + optional mirror + z-centering) using anatomical LANDMARKS, not
-expression, so it is robust to developmental deformation and fully
-interpretable. It deliberately does NOT do per-cell non-rigid warping: removing
-real tissue rearrangement is exactly what the ODE must learn (design §7).
-
-Convention after alignment (a single common frame for all periods):
-  * long (A-P) axis -> x; anterior (foregut/salivary gland) at x<0, posterior
-    (hindgut) at x>0.
-  * CNS (ventral) at y<0.
-  * z centered at 0 and scaled by the SAME isotropic factor as xy (slice
-    stacking stays proportional to in-plane spacing).
-  * xy radius of gyration normalized to 1 (kills the ~7x unit/resolution gap;
-    shape/aspect — e.g. the elongated L3 larva — is preserved).
-
-Outputs (under ``data/real/drosophila/aligned/``):
-  * ``<period>.npz``  : aligned spatial [N,3] + the transform params (cells in
-    the SAME order as the raw h5ad, so the loader can index-match by position).
-  * ``manifest.json`` : per-period transform + post-alignment landmark check
-    (the §1.4 validation table) with a pass/fail flag.
-  * ``<period>.h5ad`` : one self-contained, compressed AnnData per period
-    (expression + domain + both coord frames in ``obsm['spatial']`` /
-    ``obsm['spatial_raw']``) for the 3D viewer; needs the ``processed/`` cache.
-"""
+"""Cross-stage landmark-guided rigid and isotropic similarity registration for 3D Drosophila Flysta3D snapshots."""
 from __future__ import annotations
 
 import argparse
@@ -73,7 +40,7 @@ def _aligned_dir():
 
 
 def _read_categorical(h, key):
-    """Read an obs categorical column -> (codes [N] int, categories [list])."""
+    """Read an ``obs`` categorical HDF5 group into ``(codes, categories)``."""
     grp = h[f"obs/{key}"]
     if isinstance(grp, h5py.Group):
         codes = grp["codes"][:]
@@ -101,16 +68,7 @@ def _landmark_centroid(coords, codes, cats, names):
 
 
 def estimate_transform(coords, codes, cats):
-    """Estimate the per-period similarity transform from landmarks.
-
-    coords [N,3] raw spatial; codes/cats the annotation categorical.
-    Returns (params dict, coords_aligned [N,3]). Steps mirror design §2.1:
-      1. center xy at the cell-cloud mean; center z at its median.
-      2. xy scale = 1 / radius-of-gyration (isotropic; kills the ~7x gap).
-      3. rotate so the PCA long axis -> x.
-      4. pin polarity with landmarks: anterior at x<0, posterior at x>0,
-         CNS at y<0 (mirror an axis if a landmark says it is flipped).
-    """
+    """Estimate per-stage isotropic scale, principal-axis rotation, and anterior-posterior/dorsal-ventral polarity alignment from anatomical landmarks."""
     xy = coords[:, :2].astype(np.float64)
     z = coords[:, 2].astype(np.float64)
 

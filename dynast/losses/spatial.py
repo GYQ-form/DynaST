@@ -1,22 +1,10 @@
-"""Spatially-aware losses (training) and metrics (evaluation).
+"""Spatially coupled optimal transport losses and 3D/2D quantitative evaluation metrics.
 
-Path A evaluated only in G-dim gene space (sinkhorn/sliced-W/mmd/energy on the
-expression matrix), blind to where cells sit. Path B predicts geometry too, so
-we score the *joint* (expression, coordinate) field:
-
-  * fused_sinkhorn  -- TRAINING coupling surrogate. Entropic OT on the
-                       concatenated feature ``cat([lam*coords, expr])``; cheap,
-                       differentiable, handles the no-correspondence setting (C1).
-  * fgw_distance    -- EVALUATION metric. Full Fused-Gromov-Wasserstein (POT):
-                       feature cost (expression) + structure cost (intra-slice
-                       coordinate geometry). Not used in the loss.
-  * bin_to_grid / spatial_pcc / spatial_ssim -- rasterize each cloud onto a
-                       SHARED spatial grid and compare per-gene spatial maps
-                       (PCC, SSIM-3D). NTF's gridded-evaluation paradigm.
-  * per_gene_morans_i / svg_set / svg_jaccard -- spatially-variable-gene overlap
-                       (Moran's I ranking -> top-k/FDR set -> Jaccard).
-
-Self-contained: torch + POT + skimage only (no Spateo import).
+Provides differentiable fused coordinate-expression Sinkhorn transport and
+Benamou-Brenier kinetic-energy regularization for Stage 2 training, alongside
+Fused Gromov-Wasserstein (FGW) distance, gridded spatial Pearson correlation
+and structural similarity (SSIM), Moran's :math:`I`, Geary's :math:`C`, and
+spatially variable gene (SVG) Jaccard overlap for held-out evaluation.
 """
 from __future__ import annotations
 
@@ -42,11 +30,19 @@ _EPS = 1e-8
 # Coordinate scaling helper
 # --------------------------------------------------------------------------- #
 def auto_lambda(expr, coords):
-    """A scale that puts coords on comparable footing with expression.
+    r"""Compute detached scale factor :math:`\lambda = \operatorname{std}(\text{expr}) / \operatorname{std}(\text{coords})` balancing spatial and transcriptional variance.
 
-    Returns ``std(expr) / std(coords)`` (scalar) so that ``lam*coords`` has
-    roughly the per-feature spread of ``expr`` in the fused feature. Detached:
-    it is a normalization constant, not a learnable quantity.
+    Parameters
+    ----------
+    expr : torch.Tensor
+        Expression feature matrix of shape ``(N, G)``.
+    coords : torch.Tensor
+        Spatial coordinate matrix of shape ``(N, C)``.
+
+    Returns
+    -------
+    float
+        Detached scalar ratio equilibrating coordinate and expression scales.
     """
     se = expr.std().detach() + _EPS
     sc = coords.std().detach() + _EPS
@@ -58,12 +54,32 @@ def auto_lambda(expr, coords):
 # --------------------------------------------------------------------------- #
 def fused_sinkhorn(x_expr, y_expr, x_coords, y_coords, lam=None, eps=0.1,
                    max_iter=100):
-    """Entropic OT on ``cat([lam*coords, expr])`` for both clouds.
+    r"""Differentiable joint entropic optimal transport on concatenated ``[lam * coords, expr]`` features.
 
-    Differentiable surrogate for FGW used during training: it couples the
-    expression field and the spatial field in one transport problem without
-    needing point correspondence. ``lam`` weights coordinates vs expression
-    (default = ``auto_lambda`` so the two blocks have comparable spread).
+    Couples predicted gene expression and flowed 2D/3D coordinates against observed
+    snapshots in a single transport objective without cell-level correspondence.
+
+    Parameters
+    ----------
+    x_expr : torch.Tensor
+        Predicted expression matrix of shape ``(N, G)``.
+    y_expr : torch.Tensor
+        Observed target expression matrix of shape ``(M, G)``.
+    x_coords : torch.Tensor
+        Predicted spatial coordinates of shape ``(N, C)``.
+    y_coords : torch.Tensor
+        Observed target spatial coordinates of shape ``(M, C)``.
+    lam : float, optional
+        Coordinate-to-expression weight :math:`\lambda`; defaults to :func:`auto_lambda`.
+    eps : float, default=0.1
+        Entropic regularization parameter :math:`\varepsilon`.
+    max_iter : int, default=100
+        Maximum Sinkhorn iterations.
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar fused Sinkhorn transport loss.
     """
     if lam is None:
         lam = auto_lambda(x_expr, x_coords)
@@ -73,11 +89,18 @@ def fused_sinkhorn(x_expr, y_expr, x_coords, y_coords, lam=None, eps=0.1,
 
 
 def kinetic_energy(velocities):
-    """Mean squared velocity ||v||^2 over a (stacked) trajectory.
+    r"""Benamou-Brenier kinetic-energy regularizer :math:`\mathbb{E}[\lVert \mathbf{v} \rVert_2^2]` encouraging smooth minimal-energy coordinate flows.
 
-    Benamou-Brenier style regularizer: among all flows that match the marginals
-    (C1 leaves the flow under-determined), prefer the minimal-energy (smooth,
-    near-straight) one. ``velocities``: any tensor [...,C]."""
+    Parameters
+    ----------
+    velocities : torch.Tensor
+        Instantaneous spatial velocity tensor of shape ``(N, C)`` or ``(T, N, C)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar mean squared velocity norm.
+    """
     return (velocities ** 2).sum(-1).mean()
 
 
@@ -92,14 +115,33 @@ def _subsample(n, cap, rng):
 
 def fgw_distance(x_expr, y_expr, x_coords, y_coords, alpha=0.5, n_cap=800,
                  seed=0):
-    """Fused-Gromov-Wasserstein distance between two (expr, coord) clouds.
+    r"""Fused Gromov-Wasserstein (FGW) distance combining expression feature cost and intra-snapshot spatial geometry cost.
 
-    Feature cost = pairwise expression distance ``M``; structure costs =
-    intra-slice coordinate distance matrices ``C1, C2``. ``alpha`` is the
-    structure-vs-feature tradeoff in POT's convention
-    (``(1-alpha)*feature + alpha*structure``; alpha=0 -> pure expression,
-    alpha=1 -> pure geometry). Uniform marginals; O(N^2) GW solve, so each side
-    is subsampled to <= ``n_cap`` cells. Returns a float (no gradient).
+    Evaluates :math:`(1 - \alpha)\,M_{\text{expr}} + \alpha\,C_{\text{geom}}` with
+    uniform marginals over up to ``n_cap`` subsampled cells per cloud.
+
+    Parameters
+    ----------
+    x_expr : numpy.ndarray or torch.Tensor
+        Predicted expression matrix of shape ``(N, G)``.
+    y_expr : numpy.ndarray or torch.Tensor
+        Ground-truth expression matrix of shape ``(M, G)``.
+    x_coords : numpy.ndarray or torch.Tensor
+        Predicted spatial coordinates of shape ``(N, C)``.
+    y_coords : numpy.ndarray or torch.Tensor
+        Ground-truth spatial coordinates of shape ``(M, C)``.
+    alpha : float, default=0.5
+        Convex trade-off weight :math:`\alpha \in [0, 1]` between intra-cloud geometry
+        preservation (:math:`\alpha = 1`) and feature matching (:math:`\alpha = 0`).
+    n_cap : int, default=800
+        Maximum cells subsampled per point cloud for POT FGW solver tractability.
+    seed : int, default=0
+        Random seed for reproducible cell subsampling.
+
+    Returns
+    -------
+    float
+        Normalized Fused Gromov-Wasserstein distance in ``[0, 1]``.
     """
     if pot is None:
         raise ImportError("POT (python-optimal-transport) is required for fgw_distance")
@@ -136,23 +178,23 @@ def fgw_distance(x_expr, y_expr, x_coords, y_coords, alpha=0.5, n_cap=800,
 # EVALUATION: shared-grid rasterization + per-gene spatial PCC / SSIM
 # --------------------------------------------------------------------------- #
 def align_and_filter_coords(*coord_arrays, outlier_quantile=0.99, align_centroid=True):
-    """Align centroids and filter spatial outliers before gridding.
+    """Center point clouds and compute radial outlier masks prior to spatial gridding.
 
-    Two issues with naive joint_bounds:
-      1. Clouds with similar shapes but offset centroids → grids barely overlap
-         → PCC/SSIM artificially low.
-      2. One extreme outlier → bounds explode → main cloud squeezed into few
-         bins → wasted resolution.
+    Parameters
+    ----------
+    *coord_arrays : numpy.ndarray
+        One or more coordinate arrays of shape ``(N_i, C)`` to center and filter.
+    outlier_quantile : float, default=0.99
+        Radial distance quantile threshold used to flag extreme spatial outliers.
+    align_centroid : bool, default=True
+        Subtract each point cloud's median centroid before computing bounds.
 
-    Fix: (a) optionally shift each cloud to zero-mean (align centroids);
-    (b) remove cells beyond the ``outlier_quantile`` percentile distance from
-    the (optionally aligned) centroid in EITHER cloud; (c) compute joint bounds
-    on the filtered union.
-
-    Returns (aligned_arrays, bounds, kept_masks) where ``aligned_arrays`` are
-    optionally zero-mean, ``bounds`` covers the inlier union, and
-    ``kept_masks[i]`` is a bool array [N_i] marking which cells survived
-    filtering in array i.
+    Returns
+    -------
+    aligned_coords : list[numpy.ndarray]
+        Centered coordinate arrays corresponding to ``coord_arrays``.
+    inlier_masks : list[numpy.ndarray]
+        Boolean masks of shape ``(N_i,)`` indicating retained inlier cells.
     """
     arrs = [np.asarray(c.detach().cpu() if torch.is_tensor(c) else c, dtype=np.float64)
             for c in coord_arrays]
@@ -182,7 +224,20 @@ def align_and_filter_coords(*coord_arrays, outlier_quantile=0.99, align_centroid
 
 
 def joint_bounds(*coord_arrays):
-    """Min/max per axis over several [N,C] arrays -> (lo [C], hi [C])."""
+    """Compute shared axis-aligned bounding box across one or more spatial point clouds.
+
+    Parameters
+    ----------
+    *coord_arrays : numpy.ndarray
+        Coordinate arrays of shape ``(N_i, C)``.
+
+    Returns
+    -------
+    lo : numpy.ndarray
+        Elementwise minimum coordinate vector of shape ``(C,)``.
+    hi : numpy.ndarray
+        Elementwise maximum coordinate vector of shape ``(C,)``.
+    """
     arrs = [np.asarray(c.detach().cpu() if torch.is_tensor(c) else c, dtype=np.float64)
             for c in coord_arrays]
     stacked = np.concatenate(arrs, axis=0)
@@ -190,14 +245,24 @@ def joint_bounds(*coord_arrays):
 
 
 def bin_to_grid(expr, coords, n_bins, bounds):
-    """Rasterize a point cloud onto a dense grid by MEAN-pooling cells per bin.
+    """Voxelize or rasterize a spatial point cloud onto a shared regular grid by mean-pooling cells per bin.
 
-    expr [N,G], coords [N,C]; ``n_bins`` int (per axis); ``bounds`` = (lo, hi)
-    each [C] giving the SHARED extent so pred/true grids are comparable.
-    Returns a dense array of shape (*[n_bins]*C, G); empty bins are 0.
+    Parameters
+    ----------
+    expr : numpy.ndarray
+        Expression matrix of shape ``(N, G)``.
+    coords : numpy.ndarray
+        Spatial coordinates of shape ``(N, C)``.
+    n_bins : int
+        Number of spatial bins per coordinate axis.
+    bounds : tuple[numpy.ndarray, numpy.ndarray]
+        Shared ``(lo, hi)`` spatial extent vectors of shape ``(C,)``.
 
-    Mean-pool (not NTF's overwrite) so denser regions are not biased, and
-    shared bounds make the two grids aligned bin-for-bin.
+    Returns
+    -------
+    numpy.ndarray
+        Dense gridded expression array of shape ``(n_bins, ..., n_bins, G)`` with
+        ``C`` spatial axes.
     """
     e = np.asarray(expr.detach().cpu() if torch.is_tensor(expr) else expr, dtype=np.float64)
     c = np.asarray(coords.detach().cpu() if torch.is_tensor(coords) else coords, dtype=np.float64)
@@ -221,11 +286,19 @@ def bin_to_grid(expr, coords, n_bins, bounds):
 
 
 def spatial_pcc(pred_grid, true_grid):
-    """Per-gene Pearson correlation over spatial bins.
+    """Per-gene Pearson correlation across non-empty spatial bins between predicted and ground-truth gridded fields.
 
-    Grids are (*spatial, G). Correlate flattened spatial maps per gene over the
-    UNION of bins non-empty in either grid (so all-empty background does not
-    inflate the score). Returns (per_gene [G], mean over finite genes).
+    Parameters
+    ----------
+    pred_grid : numpy.ndarray
+        Predicted gridded expression array returned by :func:`bin_to_grid`.
+    true_grid : numpy.ndarray
+        Ground-truth gridded expression array of identical shape.
+
+    Returns
+    -------
+    float
+        Mean per-gene spatial Pearson correlation across occupied voxels/pixels.
     """
     G = pred_grid.shape[-1]
     p = pred_grid.reshape(-1, G)
@@ -242,10 +315,19 @@ def spatial_pcc(pred_grid, true_grid):
 
 
 def spatial_ssim(pred_grid, true_grid):
-    """Per-gene SSIM between gridded spatial maps (skimage).
+    """Mean per-gene structural similarity index (SSIM) between predicted and ground-truth gridded spatial maps.
 
-    Adaptive odd ``win_size`` from the smallest spatial dim (NTF convention),
-    shared per-gene ``data_range``. Returns (per_gene [G], mean).
+    Parameters
+    ----------
+    pred_grid : numpy.ndarray
+        Predicted gridded expression array returned by :func:`bin_to_grid`.
+    true_grid : numpy.ndarray
+        Ground-truth gridded expression array of identical shape.
+
+    Returns
+    -------
+    float
+        Mean per-gene SSIM score in ``[-1, 1]``.
     """
     if _ssim is None:
         raise ImportError("scikit-image is required for spatial_ssim")
@@ -270,8 +352,20 @@ def spatial_ssim(pred_grid, true_grid):
 # EVALUATION: spatially-variable-gene overlap (Moran's I -> set -> Jaccard)
 # --------------------------------------------------------------------------- #
 def per_gene_morans_i(expr, knn_idx):
-    """Per-gene Moran's I [G] (generalizes losses.distribution.morans_i, which
-    returns the mean). expr [N,G], knn_idx [N,k] (KNN adjacency)."""
+    """Compute per-gene Moran's :math:`I` spatial autocorrelation vector.
+
+    Parameters
+    ----------
+    expr : numpy.ndarray or torch.Tensor
+        Expression matrix of shape ``(N, G)``.
+    knn_idx : numpy.ndarray or torch.Tensor
+        Spatial nearest-neighbor index array of shape ``(N, k)``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Per-gene Moran's :math:`I` values of shape ``(G,)``.
+    """
     N, G = expr.shape
     x = expr - expr.mean(0, keepdim=True)
     denom = (x ** 2).sum(0) + _EPS                 # [G]
@@ -283,7 +377,21 @@ def per_gene_morans_i(expr, knn_idx):
 
 
 def per_gene_gearys_c(expr, knn_idx):
-    """Per-gene Geary's C [G] (lower = stronger spatial autocorrelation)."""
+    """Compute per-gene Geary's :math:`C` local spatial contiguity vector.
+
+    Parameters
+    ----------
+    expr : numpy.ndarray or torch.Tensor
+        Expression matrix of shape ``(N, G)``.
+    knn_idx : numpy.ndarray or torch.Tensor
+        Spatial nearest-neighbor index array of shape ``(N, k)``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Per-gene Geary's :math:`C` values of shape ``(G,)`` (lower values indicate
+        stronger positive local spatial autocorrelation).
+    """
     N, G = expr.shape
     x = expr - expr.mean(0, keepdim=True)
     denom = (x ** 2).sum(0) + _EPS                 # [G]
@@ -296,11 +404,24 @@ def per_gene_gearys_c(expr, knn_idx):
 
 
 def svg_set(expr, knn_idx, k_top=None, frac=0.25):
-    """Index set of spatially-variable genes by Moran's I ranking.
+    """Select top spatially variable gene (SVG) indices ranked by Moran's :math:`I`.
 
-    Select the top ``k_top`` genes (or top ``frac`` of all genes if k_top is
-    None). A higher Moran's I = stronger spatial autocorrelation = more
-    spatially structured. Returns a Python set of gene indices.
+    Parameters
+    ----------
+    expr : numpy.ndarray or torch.Tensor
+        Expression matrix of shape ``(N, G)``.
+    knn_idx : numpy.ndarray or torch.Tensor
+        Spatial nearest-neighbor index array of shape ``(N, k)``.
+    k_top : int, optional
+        Exact number of top-ranked spatially variable genes to select. When ``None``,
+        ``int(round(frac * G))`` genes are selected.
+    frac : float, default=0.25
+        Fraction of top spatially variable genes selected when ``k_top`` is ``None``.
+
+    Returns
+    -------
+    set[int]
+        Set of selected integer gene indices.
     """
     mi = per_gene_morans_i(expr, knn_idx).detach().cpu().numpy()
     G = mi.shape[0]
@@ -312,7 +433,20 @@ def svg_set(expr, knn_idx, k_top=None, frac=0.25):
 
 
 def svg_jaccard(pred_set, true_set):
-    """Jaccard overlap ``|A ∩ B| / |A ∪ B|`` of two SVG index sets."""
+    r"""Jaccard similarity :math:`|A \cap B| / |A \cup B|` between predicted and ground-truth SVG sets.
+
+    Parameters
+    ----------
+    pred_set : set[int]
+        Predicted spatially variable gene index set.
+    true_set : set[int]
+        Ground-truth spatially variable gene index set.
+
+    Returns
+    -------
+    float
+        Jaccard overlap coefficient in ``[0, 1]``.
+    """
     if not pred_set and not true_set:
         return 1.0
     inter = len(pred_set & true_set)
@@ -322,23 +456,26 @@ def svg_jaccard(pred_set, true_set):
 
 def domain_correlation(expr_pred, expr_true, domains_pred, n_domains,
                        domains_true=None):
-    """Per-domain expression correlation (average across genes).
+    """Mean gene-wise Pearson correlation between predicted and observed domain-averaged expression profiles.
 
-    For each domain, compute the mean expression profile across cells (pred and
-    true use their OWN domain labels, since the no-correspondence setting means
-    pred/true clouds have different cell counts), then correlate pred vs true
-    across genes. Returns mean correlation over domains present in both.
+    Parameters
+    ----------
+    expr_pred : numpy.ndarray or torch.Tensor
+        Predicted expression matrix of shape ``(N_pred, G)``.
+    expr_true : numpy.ndarray or torch.Tensor
+        Observed ground-truth expression matrix of shape ``(N_true, G)``.
+    domains_pred : numpy.ndarray or torch.Tensor
+        Domain indices for predicted cells of shape ``(N_pred,)``.
+    n_domains : int
+        Total number of domains in the shared vocabulary.
+    domains_true : numpy.ndarray or torch.Tensor, optional
+        Domain indices for observed cells of shape ``(N_true,)``; defaults to
+        ``domains_pred`` when predictions and observations share cell indexing.
 
-    Args:
-        expr_pred: [N_pred, G] predicted expression
-        expr_true: [N_true, G] ground truth expression
-        domains_pred: [N_pred] domain labels for predicted cells
-        n_domains: number of domains
-        domains_true: [N_true] domain labels for true cells (defaults to
-            domains_pred when pred/true share the same cells)
-
-    Returns:
-        scalar: mean Pearson correlation across domains
+    Returns
+    -------
+    float
+        Mean Pearson correlation averaged across all co-occurring domains.
     """
     import torch
     if torch.is_tensor(expr_pred):
@@ -371,19 +508,23 @@ def domain_correlation(expr_pred, expr_true, domains_pred, n_domains,
 
 
 def morans_i_correlation(expr_pred, expr_true, knn_idx_pred, knn_idx_true):
-    """Correlation of per-gene Moran's I values between pred and true.
+    """Pearson correlation across genes between predicted and observed per-gene Moran's :math:`I` profiles.
 
-    Compute Moran's I for each gene in both predicted and true expression,
-    then return the Pearson correlation of these I values across genes.
+    Parameters
+    ----------
+    expr_pred : numpy.ndarray or torch.Tensor
+        Predicted expression matrix of shape ``(N_pred, G)``.
+    expr_true : numpy.ndarray or torch.Tensor
+        Observed ground-truth expression matrix of shape ``(N_true, G)``.
+    knn_idx_pred : numpy.ndarray or torch.Tensor
+        Spatial k-NN indices for predicted coordinates of shape ``(N_pred, k)``.
+    knn_idx_true : numpy.ndarray or torch.Tensor
+        Spatial k-NN indices for ground-truth coordinates of shape ``(N_true, k)``.
 
-    Args:
-        expr_pred: [N, G] predicted expression
-        expr_true: [N, G] ground truth expression
-        knn_idx_pred: [N, k] KNN adjacency for predicted coords
-        knn_idx_true: [N, k] KNN adjacency for true coords
-
-    Returns:
-        scalar: Pearson correlation of Moran's I values
+    Returns
+    -------
+    float
+        Cross-gene Pearson correlation between predicted and observed Moran's :math:`I`.
     """
     mi_pred = per_gene_morans_i(expr_pred, knn_idx_pred).detach().cpu().numpy()
     mi_true = per_gene_morans_i(expr_true, knn_idx_true).detach().cpu().numpy()
@@ -395,10 +536,23 @@ def morans_i_correlation(expr_pred, expr_true, knn_idx_pred, knn_idx_true):
 
 
 def gearys_c_correlation(expr_pred, expr_true, knn_idx_pred, knn_idx_true):
-    """Correlation of per-gene Geary's C values between pred and true.
+    """Pearson correlation across genes between predicted and observed per-gene Geary's :math:`C` profiles.
 
-    Lower Geary's C means stronger local spatial autocorrelation, so this is a
-    diagnostic correlation rather than a direct metric threshold.
+    Parameters
+    ----------
+    expr_pred : numpy.ndarray or torch.Tensor
+        Predicted expression matrix of shape ``(N_pred, G)``.
+    expr_true : numpy.ndarray or torch.Tensor
+        Observed ground-truth expression matrix of shape ``(N_true, G)``.
+    knn_idx_pred : numpy.ndarray or torch.Tensor
+        Spatial k-NN indices for predicted coordinates of shape ``(N_pred, k)``.
+    knn_idx_true : numpy.ndarray or torch.Tensor
+        Spatial k-NN indices for ground-truth coordinates of shape ``(N_true, k)``.
+
+    Returns
+    -------
+    float
+        Cross-gene Pearson correlation between predicted and observed Geary's :math:`C`.
     """
     gc_pred = per_gene_gearys_c(expr_pred, knn_idx_pred).detach().cpu().numpy()
     gc_true = per_gene_gearys_c(expr_true, knn_idx_true).detach().cpu().numpy()

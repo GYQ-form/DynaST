@@ -1,10 +1,8 @@
-"""Optional NTF-style 3-D spatial densification.
+"""Optional implicit neural spatial field for post-inference 3D point-cloud densification.
 
-This module implements the part of NTF that is useful after Dynast inference:
-an implicit neural field with a multi-resolution hash-grid positional encoding.
-It deliberately does not import the separate NTF repository, so the default
-Dynast installation remains self contained.  Coordinates are sampled inside a
-KD-tree distance shell, then expression is queried from the fitted field.
+Fits a lightweight multi-resolution hash-grid coordinate field within a KD-tree
+tissue distance shell so sparse predicted point clouds can be upsampled smoothly
+for volumetric visualization.
 """
 from __future__ import annotations
 
@@ -39,7 +37,7 @@ class NTFDensifyConfig:
 
 
 def _hash(coords: torch.Tensor, log2_hashmap_size: int) -> torch.Tensor:
-    """The integer hash used by NTF's PyTorch hash-grid implementation."""
+    """Spatial integer hash function for multi-resolution grid lookup."""
     primes = (1, 2654435761, 805459861, 3674653429,
               2097192037, 1434869437, 2165219737)
     value = torch.zeros_like(coords[..., 0])
@@ -103,7 +101,7 @@ class _HashGrid3D(nn.Module):
 
 
 class NTFSpatialField(nn.Module):
-    """NTF-like continuous expression field used for post-inference queries."""
+    """Multi-resolution hash-grid continuous expression field for post-inference spatial upsampling."""
 
     def __init__(self, n_genes: int, config: NTFDensifyConfig):
         super().__init__()
@@ -131,12 +129,7 @@ class NTFSpatialField(nn.Module):
 def sample_points_in_distance_shell(coords: np.ndarray, n_points: int, *,
                                     dist_tol: float = 2.0, seed: int = 0,
                                     max_rounds: int = 100) -> np.ndarray:
-    """Sample uniformly in the bbox and retain points near the observed tissue.
-
-    The shell is the same KD-tree distance-field idea used by NTF's
-    ``generate_hires_distfield.py``.  It works for non-convex embryos and does
-    not require Open3D or a mesh package.
-    """
+    """Sample uniform query points inside the tissue bounding box and retain points within a KD-tree distance shell."""
     points = np.asarray(coords, dtype=np.float32)
     n_points = int(n_points)
     if n_points <= 0:
@@ -190,13 +183,7 @@ def _predict_field(model: NTFSpatialField, coords: np.ndarray, lo: np.ndarray,
 
 
 def densify_point_cloud(coords, expression, domains, *, config=None):
-    """Fit an NTF-style field and return ``(new_coords, new_expr, new_domains)``.
-
-    The input points are training observations.  Only *new* points are
-    returned, allowing callers to append them to an existing AnnData source.
-    Domain labels are inherited by nearest-neighbour voting because the NTF
-    expression field itself is continuous and has no categorical head.
-    """
+    """Fit a continuous hash-grid field to ``(coords, expr)`` and return ``(new_coords, new_expr, new_domains)``."""
     cfg = config if isinstance(config, NTFDensifyConfig) else NTFDensifyConfig(**(config or {}))
     if cfg.batch_size < 1:
         raise ValueError("batch_size must be positive")

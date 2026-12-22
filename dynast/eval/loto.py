@@ -1,18 +1,4 @@
-"""LOTO (Leave-One-Timepoint-Out) evaluation + baselines.
-
-Path A (flowfunc=None): borrow the held-out slice geometry, score expression in
-gene space (sinkhorn/sliced-W/mmd/energy). Kept for regression comparison.
-
-Path B (flowfunc given): the model also PREDICTS geometry — a learned velocity
-field flows the first visible slice's cells to the held-out time, carrying their
-domain labels. Scoring is spatially aware:
-  * fgw            -- fused expression+coordinate OT (POT)
-  * spatial_pcc/_ssim -- per-gene gridded spatial-pattern correlation (shared grid)
-  * svg_jaccard    -- overlap of spatially-variable-gene sets (Moran's I)
-The fair baseline linearly interpolates BOTH the latent state AND the geometry
-(per-domain centroid trajectory). The same-space latent rel-err probe is kept as
-a cheap dynamics-correctness signal. Held-out data is used for EVALUATION only.
-"""
+"""Leave-One-Timepoint-Out (LOTO) spatial and transcriptional benchmark evaluation."""
 from __future__ import annotations
 
 import warnings
@@ -112,18 +98,7 @@ def _binary_zero_metrics(score_zero, true_zero):
 def evaluate_stage1_reconstruction(graphs, encoder, decoder, *, target_idx,
                                    device="cuda", eval_space="auto",
                                    scale_pred_expr=False):
-    """LOTO Stage-1 reconstruction on the held-out time point.
-
-    The encoder/decoder is trained only on visible time points by the caller.
-    This function embeds the held-out slice itself, decodes it, and compares the
-    reconstruction to the original expression for the same cells.
-
-    eval_space:
-      * ``auto``: raw counts for count-input models, otherwise ``feat``.
-      * ``feat``: compare in normalized feature space.
-      * ``log1p_counts``: compare in log1p raw-count space.
-      * ``counts``: compare in raw-count space.
-    """
+    """Evaluate standalone Stage 1 encoder-decoder reconstruction accuracy on a held-out snapshot."""
     g_by_idx = {g.t_idx: g.to(device) for g in graphs}
     g = g_by_idx[target_idx]
     encoder.eval()
@@ -178,7 +153,7 @@ def evaluate_stage1_reconstruction(graphs, encoder, decoder, *, target_idx,
 
 
 def energy_distance(x, y):
-    """Sample energy distance between x [n,d], y [m,d]."""
+    """Empirical energy distance between two feature clouds ``x`` ``(N, D)`` and ``y`` ``(M, D)``."""
     def md(a, b):
         return torch.cdist(a, b).mean()
     return (2 * md(x, y) - md(x, x) - md(y, y)).item()
@@ -522,27 +497,7 @@ def evaluate_loto(graphs, encoder, decoder, odefunc, flowfunc=None, *, target_id
                   align_pred_zero_fraction=False,
                   eval_clean_target=False,
                   return_arrays=False, state_mode="domain", domain_ot=None):
-    """Hold out time index ``target_idx``; predict it from the rest.
-
-    flowfunc: VelocityFieldODE for path B (predict geometry); None = path A
-    (gene-space-only metrics, original behavior).
-    z_star: optional GT domain latent trajectory (kept for API compatibility).
-    use_bbox: apply the interp bbox shape constraint (rescale predicted/baseline
-    clouds into a bbox interpolated from the bracketing visible slices). Off =
-    score the raw model geometry directly against the unconstrained baseline.
-
-    By default decoder output is used as-is. Optional post-processing can
-    apply per-gene scaling (nonzero values normalized to [0,1], min += 0.1) and
-    optionally match each gene's zero rate to the target time point by
-    interpolating the visible time points' empirical zero fractions.
-
-    Returns a dict of metrics plus baseline comparisons and the latent probe.
-
-    When ``eval_clean_target`` is enabled and the graph carries simulated
-    ``mu_clean``, all expression/spatial metrics use that clean expected
-    expression as ground truth. Training inputs and the linear baseline remain
-    based on observed noisy counts.
-    """
+    """Predict held-out snapshot ``target_idx`` from visible snapshots and compute spatial and transcriptional accuracy metrics against a piecewise-linear baseline."""
     if anchor_state is None:
         anchor_state = anchor
     if anchor_geom is None:

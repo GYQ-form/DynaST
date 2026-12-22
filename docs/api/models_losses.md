@@ -1,24 +1,39 @@
 # Models & Losses
 
-## Encoders
+## Stage 1 Encoders
 ```{eval-rst}
-.. automodule:: dynast.models.encoder
+.. autoclass:: dynast.models.encoder.FeedForwardEncoder
    :members:
+   :show-inheritance:
+
+.. autoclass:: dynast.models.encoder.SpatialEncoder
+   :members:
+   :show-inheritance:
+
+.. autoclass:: dynast.models.encoder.MLP
+   :members:
+   :show-inheritance:
+
+.. autoclass:: dynast.models.encoder.AttentivePooling
+   :members:
+   :show-inheritance:
+
+.. autofunction:: dynast.models.encoder.gather_neighbour
 ```
 
-## Decoders
+## Stage 1 Decoders
 ```{eval-rst}
 .. automodule:: dynast.models.decoder
    :members:
 ```
 
-## Latent Transcriptional ODE
+## Stage 2 Latent Transcriptional ODE
 ```{eval-rst}
 .. automodule:: dynast.models.dynamics
    :members:
 ```
 
-## Coordinate-Flow ODE
+## Stage 2 Coordinate-Flow ODE
 ```{eval-rst}
 .. automodule:: dynast.models.flow
    :members:

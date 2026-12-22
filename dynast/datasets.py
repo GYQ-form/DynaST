@@ -1,13 +1,7 @@
-"""Demo dataset registry and Zenodo-backed downloaders for DynaST tutorials.
+"""Zenodo-backed tutorial dataset registry and SHA-256 verified downloaders.
 
-Archives are cached inside ``DYNAST_DATA_DIR`` (defaulting to
-``~/.cache/dynast/datasets``) and verified by SHA-256 before extraction.
-
-To use a custom location (for example on a cluster or offline machine), set:
-
-    export DYNAST_DATA_DIR=/path/to/dynast_data
-
-or pass ``cache_dir="/path/to/dynast_data"`` directly to any loader function.
+Archives are cached locally under ``DYNAST_DATA_DIR`` (defaulting to
+``~/.cache/dynast/datasets``) and extracted safely on first access.
 """
 from __future__ import annotations
 
@@ -30,7 +24,27 @@ ZENODO_DOI = f"10.5281/zenodo.{ZENODO_RECORD_ID}"
 
 @dataclass(frozen=True)
 class DatasetSpec:
-    """Metadata describing one downloadable DynaST demo archive."""
+    """Immutable metadata specification for a downloadable DynaST demo archive.
+
+    Parameters
+    ----------
+    key : str
+        Short registry identifier (e.g., ``"simulation"``, ``"drosophila"``).
+    archive : str
+        Archive filename hosted on Zenodo (``.tar.gz``).
+    subdir : str
+        Local extraction subdirectory name inside ``cache_dir``.
+    sha256 : str
+        Expected hexadecimal SHA-256 checksum of the compressed archive.
+    approx_size_mb : float
+        Approximate download size in megabytes.
+    description : str
+        Concise summary of the biological system, gene panel, and bundled checkpoints.
+    citation : str
+        Primary literature citation for the dataset.
+    expected_files : tuple[str, ...]
+        Relative file paths verified after extraction.
+    """
 
     key: str
     archive: str
@@ -43,6 +57,7 @@ class DatasetSpec:
 
     @property
     def url(self) -> str:
+        """Direct Zenodo download URL for :attr:`archive`."""
         return (
             f"https://zenodo.org/records/{ZENODO_RECORD_ID}"
             f"/files/{self.archive}?download=1"
@@ -241,7 +256,14 @@ def _fetch(key: str, *, cache_dir: str | Path | None = None, verify_sha256: bool
 
 
 def list_datasets() -> pd.DataFrame:
-    """Return a summary table of all available DynaST demo datasets."""
+    """Return a summary table of all registered DynaST demo datasets.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Table listing dataset ``key``, ``archive``, ``approx_size_mb``,
+        ``zenodo_doi``, and ``description``.
+    """
     rows = [
         {
             "key": s.key,
@@ -258,7 +280,22 @@ def list_datasets() -> pd.DataFrame:
 def simulation_benchmark(
     cache_dir: str | Path | None = None, *, verify_sha256: bool = True
 ) -> dict[str, Path]:
-    """Load the synthetic 4D twist+growth benchmark and pretrained checkpoints."""
+    """Download or load the synthetic 4D twist-and-growth benchmark and LOTO checkpoints.
+
+    Parameters
+    ----------
+    cache_dir : str or pathlib.Path, optional
+        Custom directory for caching and extracting the archive; defaults to
+        ``$DYNAST_DATA_DIR`` or ``~/.cache/dynast/datasets``.
+    verify_sha256 : bool, default=True
+        Verify the archive SHA-256 checksum prior to extraction.
+
+    Returns
+    -------
+    dict[str, pathlib.Path]
+        Paths to ``"root"``, ``"ground_truth"``, ``"ckpt_backward"``,
+        ``"ckpt_interp"``, and ``"ckpt_extrap"``.
+    """
     root = _fetch("simulation", cache_dir=cache_dir, verify_sha256=verify_sha256)
     return {
         "root": root,
@@ -272,7 +309,22 @@ def simulation_benchmark(
 def drosophila_flysta3d(
     cache_dir: str | Path | None = None, *, verify_sha256: bool = True
 ) -> dict[str, Path]:
-    """Load the 5-stage registered Flysta3D Drosophila demo dataset & checkpoint."""
+    """Download or load the 5-stage registered Flysta3D *Drosophila* dataset and checkpoint.
+
+    Parameters
+    ----------
+    cache_dir : str or pathlib.Path, optional
+        Custom directory for caching and extracting the archive; defaults to
+        ``$DYNAST_DATA_DIR`` or ``~/.cache/dynast/datasets``.
+    verify_sha256 : bool, default=True
+        Verify the archive SHA-256 checksum prior to extraction.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary mapping ``"root"``, ``"snapshots"`` (stage-name to ``.h5ad`` path
+        mapping), and ``"checkpoint"``.
+    """
     root = _fetch("drosophila", cache_dir=cache_dir, verify_sha256=verify_sha256)
     periods = ("E14-16h", "E16-18h", "L1", "L2", "L3")
     return {
@@ -285,7 +337,22 @@ def drosophila_flysta3d(
 def hair_follicle_3deep(
     cache_dir: str | Path | None = None, *, verify_sha256: bool = True
 ) -> dict[str, Path]:
-    """Load the 224-gene 3DEEP-HybISS hair follicle organogenesis demo & checkpoints."""
+    """Download or load the 224-gene 3DEEP-HybISS mouse hair follicle dataset and WT/KO checkpoints.
+
+    Parameters
+    ----------
+    cache_dir : str or pathlib.Path, optional
+        Custom directory for caching and extracting the archive; defaults to
+        ``$DYNAST_DATA_DIR`` or ``~/.cache/dynast/datasets``.
+    verify_sha256 : bool, default=True
+        Verify the archive SHA-256 checksum prior to extraction.
+
+    Returns
+    -------
+    dict[str, pathlib.Path]
+        Paths to ``"root"``, ``"count_table"``, ``"checkpoints"``, ``"wt_stage1"``,
+        ``"wt_stage2"``, ``"ko_stage1"``, and ``"ko_stage2"``.
+    """
     root = _fetch("hair_follicle", cache_dir=cache_dir, verify_sha256=verify_sha256)
     return {
         "root": root,
@@ -301,7 +368,23 @@ def hair_follicle_3deep(
 def spac_seq_tumor(
     cache_dir: str | Path | None = None, *, verify_sha256: bool = True
 ) -> dict[str, Path]:
-    """Load the longitudinal SPAC-seq MC38-OVA tumor CRISPR screen demo dataset."""
+    """Download or load the longitudinal SPAC-seq MC38-OVA tumor CRISPR screen dataset.
+
+    Parameters
+    ----------
+    cache_dir : str or pathlib.Path, optional
+        Custom directory for caching and extracting the archive; defaults to
+        ``$DYNAST_DATA_DIR`` or ``~/.cache/dynast/datasets``.
+    verify_sha256 : bool, default=True
+        Verify the archive SHA-256 checksum prior to extraction.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paths to ``"root"``, ``"snapshots"`` (``Day4``, ``Day7``, ``Day10``),
+        ``"program_loadings"``, ``"pathway_enrichment"``, ``"guide_trajectories"``,
+        ``"ckpt_domain"``, and ``"ckpt_cell"``.
+    """
     root = _fetch("spac_seq", cache_dir=cache_dir, verify_sha256=verify_sha256)
     days = ("Day4", "Day7", "Day10")
     return {

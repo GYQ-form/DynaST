@@ -1,24 +1,26 @@
-"""High-level user-facing API for DynaST.
+r"""High-level user-facing Python interface for DynaST.
 
-Provides a compact, scikit-learn / scvi-tools style interface wrapping
-DynaST's two-stage architecture:
+Provides a concise ``fit`` / ``predict`` / ``save`` / ``load`` workflow wrapping
+DynaST's two-stage generative architecture:
 
-1. **Stage 1 (Count ZINB-VAE)**: maps raw spatial transcriptomics counts to a
-   smooth latent manifold while accounting for library size, overdispersion,
-   and technical dropout.
-2. **Stage 2 (Domain-conditioned dual Neural ODEs)**: evolves latent
-   transcriptional states (``dz/dt = f_theta(z, t, d)``) and 3D/2D spatial
-   coordinates (``dX/dt = v_phi(X, t, d)``) jointly via distribution-level
-   fused entropic optimal transport—requiring no cell-to-cell correspondence.
+1. **Stage 1 (Graph-free Count ZINB-VAE)**: maps raw spatial transcriptomics
+   counts to a smooth latent manifold while modeling per-cell library size,
+   gene-specific dispersion, and zero inflation.
+2. **Stage 2 (Domain-conditioned Dual Neural ODEs)**: integrates continuous
+   latent transcriptional dynamics
+   (:math:`d\mathbf{z}/dt = f_\theta(\mathbf{z}, t, \mathbf{e}_d)`) and 3D/2D
+   coordinate flow (:math:`d\mathbf{X}/dt = v_\phi(\mathbf{X}, t, \mathbf{e}_d)`)
+   supervised at the distribution level via fused entropic optimal transport,
+   requiring no cell-to-cell correspondence across snapshots.
 
-Quickstart
-----------
+Examples
+--------
 >>> import dynast
 >>> model = dynast.DynaST(pre_epochs=100, dyn_epochs=200)
->>> model.fit(adatas, time_points=[0, 1, 2, 3, 4], domain_key="domain")
->>> preds = model.predict([1.5, 2.5, 3.5])
->>> model.save("my_dynast_model")
->>> reloaded = dynast.DynaST.load("my_dynast_model")
+>>> model.fit(adatas, time_points=[0.0, 1.0, 2.0, 3.0], domain_key="domain")
+>>> preds = model.predict([0.5, 1.5, 2.5])
+>>> model.save("dynast_checkpoint")
+>>> reloaded = dynast.DynaST.load("dynast_checkpoint")
 """
 from __future__ import annotations
 
@@ -67,7 +69,78 @@ def _nan_domain_means(values: torch.Tensor, domain: torch.Tensor, n_domains: int
 
 @dataclass
 class DynaSTConfig:
-    """Configuration for DynaST training and architecture."""
+    r"""Hyperparameter and architecture configuration for :class:`DynaST`.
+
+    Parameters
+    ----------
+    d_latent : int, default=32
+        Dimensionality of the shared latent transcriptional space :math:`d`.
+    hidden : int, default=256
+        Hidden MLP width for the Stage 1 count encoder and generative decoder.
+    depth : int, default=2
+        Number of hidden layers in the Stage 1 encoder and decoder MLPs.
+    dom_emb_dim : int, default=8
+        Dimension of learned anatomical-domain / spatial-niche embeddings :math:`\mathbf{e}_d`.
+    decoder : {"ZINB", "NB", "Gaussian", "MSE", "Huber"}, default="ZINB"
+        Generative likelihood family for the Stage 1 expression decoder.
+    predict_geometry : bool, default=True
+        Whether to instantiate and jointly train the Stage 2 3D/2D coordinate-flow
+        Neural ODE :class:`~dynast.models.flow.VelocityFieldODE`.
+    state_mode : {"domain", "cell"}, default="domain"
+        Granularity of latent ODE integration (``"domain"`` evolves domain-aggregated
+        latent trajectories; ``"cell"`` evolves individual cell particles).
+    domain_ot : bool or None, optional
+        Compute optimal-transport losses separately within each anatomical domain.
+        When ``None``, automatically enabled when multiple domains are present.
+    origin_mode : {"first", "multi_origin_local"}, default="first"
+        Integration origin schedule during Stage 2 training (``"first"`` integrates
+        from the earliest snapshot; ``"multi_origin_local"`` integrates across
+        adjacent observed snapshot pairs).
+    anchor_geom : bool, default=False
+        Integrate spatial coordinate residuals relative to a piecewise-linear
+        domain-centroid trajectory.
+    anchor_state : bool, default=False
+        Integrate latent state residuals relative to a piecewise-linear domain-mean
+        latent trajectory.
+    k_neighbors : int, default=12
+        Number of spatial nearest neighbors :math:`k` built per snapshot for spatial
+        autocorrelation diagnostics.
+    pre_epochs : int, default=200
+        Number of Stage 1 variational autoencoder pretraining epochs.
+    pre_batch_size : int, default=1024
+        Minibatch size for Stage 1 count-VAE pretraining.
+    pre_lr : float, default=1e-3
+        Initial Adam learning rate for Stage 1 pretraining.
+    pre_weight_decay : float, default=1e-4
+        L2 weight decay applied during Stage 1 pretraining.
+    w_kl : float, default=1e-3
+        Target KL-divergence weight in the Stage 1 variational objective.
+    kl_warmup_epochs : int, default=100
+        Number of epochs over which the KL weight linearly warms up from ``0`` to ``w_kl``.
+    dyn_epochs : int, default=500
+        Number of Stage 2 dual Neural ODE training epochs.
+    dyn_lr : float, default=1e-3
+        Adam learning rate for Stage 2 dynamical training.
+    w_state : float, default=100.0
+        Weight on domain-mean latent trajectory matching loss.
+    w_geom : float, default=200.0
+        Weight on domain-centroid spatial trajectory matching loss.
+    w_fused : float, default=1.0
+        Weight on fused coordinate-expression entropic optimal transport loss.
+    w_kin : float, default=1e-3
+        Weight on Benamou-Brenier squared-velocity kinetic-energy regularization.
+    w_smooth : float, default=1e-2
+        Weight on temporal trajectory total-variation smoothness regularization.
+    loss_n_cap : int or None, default=2000
+        Maximum number of subsampled cells per snapshot when evaluating quadratic
+        optimal-transport cost matrices (``None`` disables subsampling).
+    finetune_encoder : bool, default=False
+        Allow Stage 2 gradients to update the Stage 1 encoder weights.
+    finetune_decoder : bool, default=True
+        Allow Stage 2 gradients to fine-tune the Stage 1 expression decoder weights.
+    seed : int, default=0
+        Global random seed for deterministic initialization and minibatch sampling.
+    """
 
     d_latent: int = 32
     hidden: int = 256
@@ -103,11 +176,16 @@ class DynaSTConfig:
 
 
 class DynaST:
-    """Generative 4D spatial transcriptomics model.
+    """High-level generative 4D spatial transcriptomics model.
 
-    Supports both fresh training from a sequence of ``AnnData`` snapshots via
-    :meth:`fit` and loading checkpoints saved by either :meth:`save` or the
-    legacy ``dynast.cli.run_real`` CLI via :meth:`load`.
+    Parameters
+    ----------
+    config : DynaSTConfig, optional
+        Structured configuration dataclass. If omitted, a default
+        :class:`DynaSTConfig` is constructed from ``**kwargs``.
+    **kwargs : Any
+        Keyword overrides matching any field name of :class:`DynaSTConfig`
+        (for example ``d_latent=32``, ``pre_epochs=100``, ``dyn_epochs=300``).
     """
 
     def __init__(self, config: DynaSTConfig | None = None, **kwargs: Any) -> None:
@@ -394,7 +472,39 @@ class DynaST:
         device: str | torch.device | None = None,
         verbose: bool = True,
     ) -> "DynaST":
-        """Fit Stage 1 (ZINB-VAE) and Stage 2 (dual Neural ODEs) on snapshots."""
+        """Fit Stage 1 (count ZINB-VAE) and Stage 2 (dual Neural ODEs) on temporal snapshots.
+
+        Parameters
+        ----------
+        adatas : Sequence[anndata.AnnData]
+            Ordered spatial transcriptomics snapshots containing raw counts in ``.X``
+            (or ``count_layer``), spatial coordinates in ``.obsm[spatial_key]``, and
+            anatomical compartment or niche annotations in ``.obs[domain_key]``.
+        time_points : Sequence[float], optional
+            Physical developmental times or pseudotimes corresponding to ``adatas``.
+        domain_key : str, default="domain"
+            Column in ``adata.obs`` holding categorical compartment or niche labels.
+        spatial_key : str, default="spatial"
+            Key in ``adata.obsm`` holding 2D or 3D spatial coordinates of shape ``(N, C)``.
+        time_key : str, optional
+            Column in ``adata.obs`` from which to infer median snapshot times if
+            ``time_points`` is omitted.
+        count_layer : str, optional
+            Layer name containing raw integer UMI/transcript counts; defaults to ``.X``.
+        period_names : Sequence[str], optional
+            Human-readable stage names for each snapshot.
+        max_cells : int, optional
+            Optional per-snapshot subsampling cap for memory-bounded training.
+        device : str or torch.device, optional
+            Target compute device (``"cuda"`` or ``"cpu"``).
+        verbose : bool, default=True
+            Whether to print Stage 1 and Stage 2 training progress logs.
+
+        Returns
+        -------
+        DynaST
+            Fitted model instance (``self``).
+        """
         cfg = self.config
         set_seed(cfg.seed)
         self.device = torch.device(device) if device is not None else get_device()
@@ -544,7 +654,26 @@ class DynaST:
         count_layer: str | None = None,
         max_cells: int | None = None,
     ) -> "DynaST":
-        """Attach origin ``AnnData`` snapshots to a loaded model for prediction."""
+        """Attach reference origin ``AnnData`` snapshots to a loaded checkpoint for trajectory integration.
+
+        Parameters
+        ----------
+        adatas : Sequence[anndata.AnnData]
+            Ordered observed ``AnnData`` snapshots matching the model's training time points.
+        domain_key : str, default="domain"
+            Column in ``adata.obs`` containing compartment or niche labels.
+        spatial_key : str, default="spatial"
+            Key in ``adata.obsm`` containing 2D or 3D coordinates of shape ``(N, C)``.
+        count_layer : str, optional
+            Optional ``adata.layers`` key containing raw counts; defaults to ``.X``.
+        max_cells : int, optional
+            Optional per-snapshot cell cap when encoding origin particle clouds.
+
+        Returns
+        -------
+        DynaST
+            Model instance (``self``) with encoded origin states attached.
+        """
         self._ensure_fitted()
         assert self.device is not None and self.time_points_raw is not None
         graphs, _, _, _, _, obs_ids = self._prepare_snapshots(
@@ -590,10 +719,47 @@ class DynaST:
         stack: bool = False,
         seed: int = 0,
     ) -> ad.AnnData | list[ad.AnnData]:
-        """Query the continuous 4D tissue at arbitrary time point(s) ``t_eval``.
+        r"""Query continuous 4D spatial transcriptomes at arbitrary time point(s) ``t_eval``.
 
-        ``t_eval`` uses the same physical units as ``time_points`` passed to
-        :meth:`fit` (e.g. hours AEL, embryonic days, or pseudotime).
+        Parameters
+        ----------
+        t_eval : float or Sequence[float]
+            Query time(s) in the same physical units passed to :meth:`fit`
+            (e.g., hours AEL, embryonic days, or developmental pseudotime).
+        origin : {"nearest", "first"} or int, default="nearest"
+            Origin selection rule for trajectory integration. ``"nearest"`` integrates
+            from the closest observed anchor snapshot to minimize long-horizon drift;
+            ``"first"`` integrates forward from the initial snapshot; an integer selects
+            a specific snapshot index.
+        origin_adatas : Sequence[anndata.AnnData], optional
+            Origin snapshots to attach automatically if not already stored on the model.
+        domain_key : str, default="domain"
+            Column in ``origin_adatas[i].obs`` containing compartment or niche labels
+            when ``origin_adatas`` is supplied.
+        spatial_key : str, default="spatial"
+            Key in ``origin_adatas[i].obsm`` containing spatial coordinates when
+            ``origin_adatas`` is supplied.
+        max_cells : int, optional
+            Optional maximum number of tracked particles to subsample per origin snapshot.
+        batch_size : int, default=2048
+            Minibatch size used when decoding predicted latent states through the decoder.
+        readout : {"expected", "mu"}, default="expected"
+            Decoded expression quantity: ``"expected"`` returns ZINB expected counts
+            :math:`(1 - \pi)\mu`, whereas ``"mu"`` returns the negative-binomial mean :math:`\mu`.
+        restore_spatial_scaling : bool, default=True
+            Map normalized coordinates back to physical spatial units when coordinate
+            scaling metadata is present.
+        stack : bool, default=False
+            If ``True``, concatenate all predicted frames into a single ``AnnData``
+            with per-frame timestamps stored in ``obs["time"]``.
+        seed : int, default=0
+            Random seed used when subsampling origin cells via ``max_cells``.
+
+        Returns
+        -------
+        anndata.AnnData or list[anndata.AnnData]
+            Predicted spatial snapshot(s) with flowed coordinates in ``.obsm["spatial"]``
+            and decoded expression in ``.X`` and ``.layers["log1p_norm"]``.
         """
         self._ensure_fitted()
         assert self.device is not None and self.odefunc is not None and self.time_points_raw is not None
@@ -783,7 +949,47 @@ class DynaST:
         device: str | torch.device | None = None,
         verbose: bool = True,
     ) -> dict[str, Any]:
-        """Run a leave-one-time-out (LOTO) evaluation holding out ``target_idx``."""
+        r"""Run leave-one-timepoint-out (LOTO) training and evaluation holding out ``target_idx``.
+
+        Parameters
+        ----------
+        adatas : Sequence[anndata.AnnData]
+            Full ordered sequence of spatial snapshots (including the held-out target).
+        time_points : Sequence[float], optional
+            Physical timestamps corresponding to ``adatas``.
+        target_idx : int
+            Zero-based index of the snapshot to withhold during training and predict
+            during evaluation (supports backward extrapolation, interpolation, and
+            forward extrapolation).
+        domain_key : str, default="domain"
+            Column in ``adata.obs`` holding compartment or niche annotations.
+        spatial_key : str, default="spatial"
+            Key in ``adata.obsm`` holding 2D or 3D spatial coordinates.
+        count_layer : str, optional
+            Optional layer containing raw counts; defaults to ``.X``.
+        eval_clean_target : bool, default=False
+            Evaluate expression accuracy against noise-free ``layers["mu_true"]`` when
+            benchmarking synthetic datasets.
+        fgw_alpha : float, default=0.3
+            Trade-off weight :math:`\alpha \in [0, 1]` balancing structural geometry and
+            transcriptional similarity in Fused Gromov-Wasserstein evaluation.
+        svg_topk : int or None, default=500
+            Number of top spatially variable genes (ranked by Moran's :math:`I`) used to
+            compute SVG Jaccard overlap (``None`` uses the top quartile).
+        return_arrays : bool, default=False
+            Include raw predicted and baseline coordinate/expression arrays under the
+            ``"_arrays"`` key of the returned dictionary.
+        device : str or torch.device, optional
+            Target compute device (``"cuda"`` or ``"cpu"``).
+        verbose : bool, default=True
+            Whether to print training and evaluation progress.
+
+        Returns
+        -------
+        dict[str, Any]
+            Dictionary of quantitative spatial and transcriptional metrics comparing
+            ``DynaST`` against the piecewise-linear interpolation baseline.
+        """
         cfg = self.config
         set_seed(cfg.seed)
         dev = torch.device(device) if device is not None else get_device()
@@ -889,7 +1095,21 @@ class DynaST:
     # Serialization (forward + legacy CLI checkpoint compatible)
     # ------------------------------------------------------------------
     def save(self, ckpt_dir: str | Path, *, save_origins: bool = True) -> Path:
-        """Save model weights, metadata, and (optionally) origin snapshots."""
+        """Save trained model weights, configuration metadata, and optional origin states to disk.
+
+        Parameters
+        ----------
+        ckpt_dir : str or pathlib.Path
+            Destination checkpoint directory (created if it does not exist).
+        save_origins : bool, default=True
+            Persist encoded origin coordinates, domains, latent states, and library size
+            factors alongside model weights so :meth:`predict` works immediately after :meth:`load`.
+
+        Returns
+        -------
+        pathlib.Path
+            Resolved path to the saved checkpoint directory.
+        """
         self._ensure_fitted()
         assert self.encoder is not None and self.decoder is not None and self.odefunc is not None
         out = Path(ckpt_dir)
@@ -933,7 +1153,29 @@ class DynaST:
         max_cells: int | None = None,
         device: str | torch.device | None = None,
     ) -> "DynaST":
-        """Load a DynaST checkpoint (new API or legacy ``run_real`` format)."""
+        """Load a saved DynaST checkpoint directory from disk.
+
+        Parameters
+        ----------
+        ckpt_dir : str or pathlib.Path
+            Directory containing ``model_checkpoint.pt`` and ``meta.json``.
+        origin_adatas : Sequence[anndata.AnnData], optional
+            Reference ``AnnData`` snapshots to attach if origin states were not bundled
+            inside ``ckpt_dir``.
+        domain_key : str, default="domain"
+            Column in ``origin_adatas[i].obs`` holding compartment or niche labels.
+        spatial_key : str, default="spatial"
+            Key in ``origin_adatas[i].obsm`` holding 2D or 3D spatial coordinates.
+        max_cells : int, optional
+            Optional per-snapshot subsampling cap when encoding ``origin_adatas``.
+        device : str or torch.device, optional
+            Target device onto which model weights are loaded.
+
+        Returns
+        -------
+        DynaST
+            Restored model ready for :meth:`predict`.
+        """
         path = Path(ckpt_dir)
         dev = torch.device(device) if device is not None else get_device()
         ckpt = torch.load(path / "model_checkpoint.pt", map_location=dev)

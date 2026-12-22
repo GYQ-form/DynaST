@@ -1,4 +1,4 @@
-"""Spatiotemporal gene-feature extraction and clustering."""
+"""Spatiotemporal gene-feature extraction and co-expression module clustering."""
 from __future__ import annotations
 
 import numpy as np
@@ -9,6 +9,22 @@ from sklearn.preprocessing import StandardScaler
 
 
 def morans_i_matrix(expr, coords, *, k=12):
+    """Compute per-gene Moran's :math:`I` spatial autocorrelation for a single snapshot.
+
+    Parameters
+    ----------
+    expr : numpy.ndarray
+        Cell-by-gene expression matrix of shape ``(N, G)``.
+    coords : numpy.ndarray
+        Spatial coordinates of shape ``(N, C)``.
+    k : int, default=12
+        Number of spatial nearest neighbors used to construct the contiguity graph.
+
+    Returns
+    -------
+    numpy.ndarray
+        Per-gene Moran's :math:`I` vector of shape ``(G,)``.
+    """
     expr = np.asarray(expr, dtype=np.float32)
     coords = np.asarray(coords, dtype=np.float32)
     n, g = expr.shape
@@ -23,6 +39,20 @@ def morans_i_matrix(expr, coords, *, k=12):
 
 
 def expression_centroids(expr, coords):
+    """Compute expression-weighted spatial center of mass for every gene.
+
+    Parameters
+    ----------
+    expr : numpy.ndarray
+        Non-negative cell-by-gene expression matrix of shape ``(N, G)``.
+    coords : numpy.ndarray
+        Spatial coordinate matrix of shape ``(N, C)``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Expression-weighted spatial centroids of shape ``(G, C)``.
+    """
     w = np.asarray(expr, dtype=np.float32)
     coords = np.asarray(coords, dtype=np.float32)
     denom = w.sum(axis=0) + 1e-8
@@ -30,6 +60,23 @@ def expression_centroids(expr, coords):
 
 
 def build_gene_feature_table(period_expr, genes, *, k=12):
+    """Assemble per-gene temporal peak, derivative, spatial centroid shift, and Moran's :math:`I` summary features.
+
+    Parameters
+    ----------
+    period_expr : Sequence[Mapping[str, Any]]
+        Time-ordered frame records containing ``"time"``, ``"expr"`` ``(N, G)``, and
+        ``"coords"`` ``(N, C)``.
+    genes : Sequence[str]
+        Gene symbols of length ``G`` corresponding to columns of ``expr``.
+    k : int, default=12
+        Number of spatial nearest neighbors used for Moran's :math:`I`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Gene-indexed spatiotemporal feature table ready for module clustering.
+    """
     rows = []
     for item in period_expr:
         expr = np.log1p(np.clip(np.asarray(item["expr"], dtype=np.float32), 0, None))
@@ -55,6 +102,22 @@ def build_gene_feature_table(period_expr, genes, *, k=12):
 
 
 def cluster_gene_features(feature_table, *, n_modules=10, random_state=0):
+    """Standardize spatiotemporal gene features and partition genes into kinetic co-expression modules.
+
+    Parameters
+    ----------
+    feature_table : pandas.DataFrame
+        Per-gene spatiotemporal feature table returned by :func:`build_gene_feature_table`.
+    n_modules : int, default=10
+        Number of spatiotemporal gene modules (:math:`K`-means clusters).
+    random_state : int, default=0
+        Random seed for deterministic clustering.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Copy of ``feature_table`` augmented with integer ``"module"`` assignments.
+    """
     pivot = feature_table.pivot_table(
         index="gene", columns="period",
         values=["mean_expr", "var_expr", "morans_i"],

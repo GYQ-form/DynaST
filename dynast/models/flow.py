@@ -1,19 +1,12 @@
-"""Stage 2 (geometry): a learned velocity-field Neural ODE for coordinate flow.
+r"""Stage 2 physical tissue morphogenesis via domain-conditioned coordinate-flow Neural ODEs.
 
-  dX/dt = v_theta(t, X, [z])
+Evolves 2D or 3D cell coordinates :math:`\mathbf{X}(t) \in \mathbb{R}^C` continuously
+along Lagrangian trajectories conditioned on Fourier time encodings and anatomical
+domain embeddings :math:`\mathbf{e}_d`:
 
-This is the path-B upgrade over path A (which borrowed the ground-truth slice
-geometry at the held-out time). The field is Lagrangian: we integrate specific
-*start* cells (the first visible slice's coordinates) forward in time, so each
-predicted cell carries its known domain label along the trajectory.
+.. math::
 
-Mirrors ``LatentODEFunc`` (models/dynamics.py): Fourier time encoding + a small
-SiLU MLP, integrated with the generic ``integrate`` helper. Coordinates can be
-optionally conditioned on a (broadcast) latent state z(t) so morphology may
-depend on developmental state; on the simulator the flow is state-independent
-(rotation+growth), so conditioning defaults OFF.
-
-Ground-truth phi* is never used here — it is an evaluation diagnostic only.
+   \frac{d\mathbf{X}}{dt} = v_\phi\!\left(\mathbf{X}(t),\, t,\, \mathbf{e}_d\right).
 """
 from __future__ import annotations
 
@@ -30,25 +23,25 @@ except Exception:  # pragma: no cover
 
 
 def make_pcw_position(knots_t, knots_val, device="cpu", dtype=torch.float32):
-    """Build the continuous piecewise-LINEAR interpolation through the knots.
+    """Construct a continuous piecewise-linear baseline interpolator across observed knot times.
 
-    Returns a callable ``base(t_scalar) -> [M, D]`` giving the per-row (per-domain)
-    linear interpolation of ``(knots_t, knots_val)`` at ``t`` (ends clamped, i.e.
-    frozen outside the visible range, matching ``np.interp`` and the linear
-    baseline). This is the *position* base for residual reparameterization:
+    Parameters
+    ----------
+    knots_t : Sequence[float] or numpy.ndarray
+        Strictly increasing observed time knots of shape ``(K,)``.
+    knots_val : numpy.ndarray
+        Per-domain knot positions of shape ``(K, M, D)``. ``NaN`` entries for domains
+        absent at individual time points are skipped per domain.
+    device : str or torch.device, default="cpu"
+        Target device for evaluated tensors.
+    dtype : torch.dtype, default=torch.float32
+        Floating-point dtype of returned tensors.
 
-        X(t) = base(t)[dom] + R(t),     dR/dt = net(t, X, ...)
-
-    Integrating the residual R (state) from R0 == 0 reproduces the linear baseline
-    EXACTLY when net == 0, at every solver substep — unlike adding a discontinuous
-    velocity inside the ODE RHS, where an RK4 step straddling a knot samples the
-    wrong-side derivative. The interpolated base is continuous, so net(t, base+R)
-    is a smooth integrand and RK4 stays accurate after training.
-
-    knots_t:   [K] increasing visible times.
-    knots_val: [K, M, D] per-row values; a row that is NaN at knot k drops that
-               knot for that row only (matching ``_interp_domain_stack``). A row
-               with <1 valid knot is held at 0; with exactly 1, frozen at it.
+    Returns
+    -------
+    Callable[[torch.Tensor], torch.Tensor]
+        Function mapping scalar time ``t`` to interpolated positions of shape ``(M, D)``,
+        clamped outside the observed time interval.
     """
     knots_t = np.asarray(knots_t, dtype=float)
     val = np.asarray(knots_val, dtype=float)            # [K, M, D]
@@ -111,12 +104,24 @@ def make_pcw_position(knots_t, knots_val, device="cpu", dtype=torch.float32):
 
 
 class VelocityFieldODE(nn.Module):
-    """The coordinate vector field v_theta. Callable as func(t, X) for odeint.
+    r"""Domain- and time-conditioned spatial velocity field :math:`v_\phi(\mathbf{X}, t, \mathbf{e}_d)` for ``torchdiffeq.odeint``.
 
-    Per-step latent context (a function t -> [.,d] broadcast to the cells, or a
-    fixed [.,d] tensor) is set via ``set_context`` before integration, because
-    torchdiffeq calls func(t, X) with only (t, X). Leave it unset (or construct
-    with ``use_latent=False``) for a pure geometric flow.
+    Parameters
+    ----------
+    coord_dim : int, default=3
+        Spatial dimension :math:`C \in \{2, 3\}`.
+    hidden : int, default=128
+        Hidden width of the SiLU MLP.
+    n_freqs : int, default=6
+        Number of Fourier time-encoding frequencies.
+    use_latent : bool, default=False
+        Condition spatial velocity on concurrent latent transcriptional state :math:`\mathbf{z}(t)`.
+    latent_dim : int, default=0
+        Dimension of :math:`\mathbf{z}(t)` when ``use_latent=True``.
+    n_domains : int, default=0
+        Number of anatomical domains or spatial niches.
+    dom_emb_dim : int, default=0
+        Dimension of learned domain embeddings :math:`\mathbf{e}_d`.
     """
 
     def __init__(self, coord_dim=3, hidden=128, n_freqs=6, use_latent=False,
@@ -155,29 +160,38 @@ class VelocityFieldODE(nn.Module):
         self._anchor_fn = None
 
     def set_context(self, z_fn=None):
-        """z_fn: callable t -> [.,latent_dim] (or a [.,latent_dim] tensor), or None."""
+        """Bind optional latent transcriptional trajectory prior to coordinate ODE integration.
+
+        Parameters
+        ----------
+        z_fn : Callable[[torch.Tensor], torch.Tensor] or torch.Tensor, optional
+            Callable mapping scalar time ``t`` to latent states ``(N, latent_dim)``, or a
+            static tensor of shape ``(N, latent_dim)`` when ``use_latent=True``.
+        """
         self._z_fn = z_fn
         return self
 
     def set_anchor(self, anchor_fn=None):
-        """anchor_fn: callable t -> [n_domains, C] continuous per-domain baseline
-        POSITION (from ``make_pcw_position`` on the per-domain centroid knots), or
-        None.
+        """Configure optional piecewise-linear domain-centroid anchor for residual coordinate integration.
 
-        When set, the integrated state is the RESIDUAL R and the conditioning
-        coordinate is X = anchor_fn(t)[dom] + R, so dR/dt = net(t, X, ...). Zero
-        residual -> X == the linear baseline (per-domain centroid translation,
-        per-cell offset frozen at t0), which the solver preserves exactly because
-        R has zero derivative everywhere. theta then learns only the non-linear
-        deviation. Requires per-cell domain ids via ``set_domain``; the caller
-        (``integrate_coords``) builds R0 and adds the base back to the output.
+        Parameters
+        ----------
+        anchor_fn : Callable[[torch.Tensor], torch.Tensor], optional
+            Baseline interpolator mapping scalar time ``t`` to domain centroids of shape
+            ``(n_domains, coord_dim)``; pass ``None`` to disable residual anchoring.
         """
         self._anchor_fn = anchor_fn
         return self
 
     def set_domain(self, dom_ids):
-        """dom_ids: [N] long tensor of per-cell domain labels for the start
-        cloud (fixed along the trajectory), or None. Required for per-domain."""
+        """Bind per-cell anatomical domain indices along the Lagrangian trajectory.
+
+        Parameters
+        ----------
+        dom_ids : torch.Tensor or None
+            Integer domain index tensor of shape ``(N,)`` associating each tracked cell
+            particle with its anatomical domain embedding.
+        """
         self._dom_ids = dom_ids
         return self
 
@@ -187,6 +201,20 @@ class VelocityFieldODE(nn.Module):
         # X_cond = base(t)[dom] + R, condition the net on it, and RETURN dR/dt
         # (== net output). Zero net -> dR/dt == 0 -> R frozen -> X_cond traces the
         # continuous linear baseline exactly, independent of the solver.
+        r"""Evaluate instantaneous spatial velocity :math:`d\mathbf{X}/dt` at scalar time ``t``.
+
+        Parameters
+        ----------
+        t : torch.Tensor
+            Scalar evaluation timestamp.
+        X : torch.Tensor
+            Current spatial coordinates (or residual offsets when anchored) of shape ``(N, coord_dim)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Instantaneous spatial velocity vectors of shape ``(N, coord_dim)``.
+        """
         anchored = (self._anchor_fn is not None and self._dom_ids is not None
                     and self._dom_ids.shape[0] == X.shape[0])
         if anchored:
@@ -213,14 +241,33 @@ class VelocityFieldODE(nn.Module):
 
 def integrate_coords(flowfunc: VelocityFieldODE, X0, t_eval, method="dopri5",
                      rtol=1e-4, atol=1e-5, z_fn=None, dom_ids=None, anchor_fn=None):
-    """Integrate the coordinate flow from X0 over the increasing times in t_eval.
+    """Integrate spatial coordinate flow from ``X0`` across increasing evaluation times ``t_eval``.
 
-    X0: [N,C];  t_eval: 1-D tensor (increasing). Returns X_traj [len(t_eval),N,C].
-    dom_ids [N] (optional): per-cell domain labels for per-domain conditioning.
-    anchor_fn (optional): continuous per-domain baseline POSITION (residual mode).
-      When given, the ODE integrates the RESIDUAL R about the base: R0 = X0 -
-      base(t0)[dom], integrate dR/dt, then add base(t)[dom] back so the returned
-      trajectory is in absolute coordinates. Zero net -> exact linear baseline.
+    Parameters
+    ----------
+    flowfunc : VelocityFieldODE
+        Learned spatial velocity field.
+    X0 : torch.Tensor
+        Initial spatial coordinates at ``t_eval[0]`` of shape ``(N, C)``.
+    t_eval : torch.Tensor
+        Strictly increasing 1D tensor of evaluation times of shape ``(T,)``.
+    method : str, default="dopri5"
+        Numerical ODE solver passed to ``torchdiffeq.odeint``.
+    rtol : float, default=1e-4
+        Relative solver tolerance.
+    atol : float, default=1e-5
+        Absolute solver tolerance.
+    z_fn : Callable or torch.Tensor, optional
+        Optional latent transcriptional context when ``flowfunc.use_latent=True``.
+    dom_ids : torch.Tensor, optional
+        Per-cell domain labels of shape ``(N,)`` for domain-conditioned velocity.
+    anchor_fn : Callable, optional
+        Continuous piecewise-linear domain-centroid baseline for residual integration.
+
+    Returns
+    -------
+    torch.Tensor
+        Integrated coordinate trajectory ``X_traj`` of shape ``(T, N, C)``.
     """
     if odeint is None:
         raise ImportError("torchdiffeq is required for integrate_coords()")
@@ -241,11 +288,29 @@ def integrate_coords(flowfunc: VelocityFieldODE, X0, t_eval, method="dopri5",
 @torch.no_grad()
 def predict_coords(flowfunc: VelocityFieldODE, X0, t_eval, device="cuda",
                    z_fn=None, dom_ids=None, anchor_fn=None):
-    """Eval-time coordinate integration (RK4). Returns X_traj [len(t_eval),N,C].
+    """Integrate spatial coordinates at inference time using a fixed-step ``rk4`` solver without tracking gradients.
 
-    anchor_fn (optional): continuous per-domain baseline POSITION (residual mode);
-    integrates the residual about the base and adds it back (see integrate_coords).
-    MUST match training, else the residual is evaluated against the wrong base.
+    Parameters
+    ----------
+    flowfunc : VelocityFieldODE
+        Trained spatial velocity field.
+    X0 : torch.Tensor or numpy.ndarray
+        Initial coordinates of shape ``(N, C)`` at ``t_eval[0]``.
+    t_eval : Sequence[float] or torch.Tensor
+        Strictly increasing 1D evaluation times of shape ``(T,)``.
+    device : str or torch.device, default="cuda"
+        Execution device.
+    z_fn : Callable or torch.Tensor, optional
+        Optional latent transcriptional context.
+    dom_ids : torch.Tensor, optional
+        Per-cell domain labels of shape ``(N,)``.
+    anchor_fn : Callable, optional
+        Optional piecewise-linear domain-centroid anchor matching training configuration.
+
+    Returns
+    -------
+    torch.Tensor
+        Predicted coordinate trajectory of shape ``(T, N, C)``.
     """
     flowfunc.eval()
     flowfunc.set_context(z_fn=z_fn)

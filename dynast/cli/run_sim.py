@@ -1,17 +1,4 @@
-"""End-to-end smoke / validation run on simulated 4D data.
-
-Usage (recommend pinning to the last GPU):
-    CUDA_VISIBLE_DEVICES=0 python -m dynast.cli.run_sim --setting easy --path B
-
-Stages:
-  1. simulate 4D data with known ground truth
-  2. pretrain spatial autoencoder (Stage 1)
-  3. train latent Neural ODE + decoder (+ coordinate flow for path B) with
-     distribution / fused losses (Stage 2/3)
-  4. LOTO evaluation. Path A: gene-space metrics vs. linear baseline. Path B:
-     model predicts geometry too, scored with spatially-aware metrics
-     (FGW / gridded spatial PCC+SSIM / SVG-Jaccard) vs. a linear-geometry baseline.
-"""
+"""Command-line interface for synthetic 4D morphogenetic benchmarks and held-out LOTO evaluation (`dynast-sim`)."""
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,4 @@
-"""Temporal curve utilities for dense 4D inference outputs."""
+"""Continuous temporal trajectory extraction, baseline interpolation, and derivative utilities."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,11 +13,19 @@ OBS_HOURS = (15.0, 17.0, 36.0, 60.0, 96.0)
 
 
 def normalize_log_matrix(X, target_sum=1e4):
-    """Cell-wise normalize_total followed by log1p.
+    r"""Library-size normalize count matrix to ``target_sum`` and apply :math:`\log(1 + x)`.
 
-    This mirrors ``scanpy.pp.normalize_total(target_sum=...)`` plus
-    ``scanpy.pp.log1p`` for dense/sparse count matrices, returning dense
-    float32 arrays for downstream aggregation.
+    Parameters
+    ----------
+    X : numpy.ndarray or scipy.sparse.spmatrix
+        Cell-by-gene expression or count matrix of shape ``(N, G)``.
+    target_sum : float, default=10000.0
+        Target total count per cell prior to :math:`\log(1 + x)` transformation.
+
+    Returns
+    -------
+    numpy.ndarray
+        Dense ``float32`` log-normalized expression matrix of shape ``(N, G)``.
     """
     if hasattr(X, "toarray"):
         X = X.toarray()
@@ -29,6 +37,18 @@ def normalize_log_matrix(X, target_sum=1e4):
 
 
 def dense_time_value(row):
+    """Extract numeric developmental time from a dense-inference manifest record.
+
+    Parameters
+    ----------
+    row : Mapping[str, Any] or pandas.Series
+        Manifest row containing ``"time_value"`` or ``"hour"``.
+
+    Returns
+    -------
+    float
+        Numeric timestamp for the frame.
+    """
     for key in ("time_raw", "age", "hour"):
         if key in row:
             return float(row[key])
@@ -36,6 +56,20 @@ def dense_time_value(row):
 
 
 def dense_time_label(value, time_unit="hour"):
+    """Format a numeric developmental timestamp with a human-readable unit suffix.
+
+    Parameters
+    ----------
+    value : float
+        Numeric developmental time value.
+    time_unit : str, default="hour"
+        Unit name (e.g., ``"hour"``, ``"day"``, ``"pt"``).
+
+    Returns
+    -------
+    str
+        Formatted timestamp label (such as ``"45.0h"`` or ``"7.0d"``).
+    """
     value = float(value)
     unit = str(time_unit or "hour")
     if unit == "embryonic_day":
@@ -46,6 +80,18 @@ def dense_time_label(value, time_unit="hour"):
 
 
 def dense_manifest(out_dir):
+    """Load and sort the dense-inference trajectory manifest table from ``out_dir``.
+
+    Parameters
+    ----------
+    out_dir : str or pathlib.Path
+        Dense-inference output directory containing ``dense_manifest.csv`` (or ``dense/dense_manifest.csv``).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Time-sorted manifest table with resolved ``.h5ad`` frame paths.
+    """
     import json
 
     out_dir = Path(out_dir)
@@ -103,11 +149,25 @@ def _mean_gene_value(adata, gene_idx, *, source, domain=None, target_sum=1e4):
 
 def baseline_lognorm_curve(out_dir, gene, *, domain=None, target_sum=1e4,
                            obs_hours=OBS_HOURS):
-    """Piecewise-linear baseline in log-normalized expression space.
+    """Compute piecewise-linear baseline trajectory in log-normalized expression space across observed anchor times.
 
-    The dense h5ads store baseline expression in raw count space. For plots, a
-    visually linear baseline should first be converted to log-normalized mean
-    values at observed knots, then linearly interpolated across dense hours.
+    Parameters
+    ----------
+    out_dir : str or pathlib.Path
+        Dense-inference output directory containing observed and interpolated frames.
+    gene : str
+        Gene symbol to query.
+    domain : str, optional
+        Optional anatomical domain filter; ``None`` averages across all cells.
+    target_sum : float, default=10000.0
+        Library-size normalization target sum.
+    obs_hours : Sequence[float], default=(15.0, 17.0, 36.0, 60.0, 96.0)
+        Observed anchor timestamps defining piecewise-linear knots.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Table with columns ``"hour"`` and ``"value"`` evaluated across the dense time grid.
     """
     manifest, rows = dense_manifest(out_dir)
     genes = list(map(str, manifest.get("genes", [])))
@@ -142,7 +202,26 @@ def baseline_lognorm_curve(out_dir, gene, *, domain=None, target_sum=1e4,
 
 def expression_curve(out_dir, gene, *, domain=None, source="model",
                      normalize="lognorm"):
-    """Mean expression over dense h5ads for one gene/source/domain."""
+    """Extract continuous mean expression trajectory across dense ``.h5ad`` frames.
+
+    Parameters
+    ----------
+    out_dir : str or pathlib.Path
+        Directory containing dense ``.h5ad`` trajectory frames and manifest.
+    gene : str
+        Target gene symbol.
+    domain : str, optional
+        Optional anatomical compartment name; ``None`` averages over the whole tissue.
+    source : {"model", "baseline"}, default="model"
+        Trajectory source layer or subset to query.
+    normalize : {"lognorm", "raw"}, default="lognorm"
+        Expression scale (``"lognorm"`` applies :func:`normalize_log_matrix`; ``"raw"`` uses decoded counts/rates).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Time-ordered trajectory DataFrame with columns ``"hour"`` and ``"value"``.
+    """
     _manifest, rows = dense_manifest(out_dir)
     out = []
     for row in rows:
@@ -168,6 +247,27 @@ def expression_curve(out_dir, gene, *, domain=None, source="model",
 
 def multi_curve_table(out_dir, genes, *, domains=(None,),
                       sources=("model", "baseline"), normalize="lognorm"):
+    """Extract a tidy table of continuous trajectories and time derivatives across multiple genes, domains, and sources.
+
+    Parameters
+    ----------
+    out_dir : str or pathlib.Path
+        Directory containing dense ``.h5ad`` trajectory frames and manifest.
+    genes : Sequence[str]
+        Collection of gene symbols to extract.
+    domains : Sequence[str or None], default=(None,)
+        Anatomical domains to evaluate (``None`` denotes whole-organism mean).
+    sources : Sequence[str], default=("model", "baseline")
+        Trajectory sources to compare.
+    normalize : {"lognorm", "raw"}, default="lognorm"
+        Expression normalization mode passed to :func:`expression_curve`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Tidy DataFrame containing ``gene``, ``domain``, ``source``, ``hour``,
+        ``value``, and numerical ``derivative``.
+    """
     rows = []
     for gene in genes:
         for domain in domains:
@@ -186,6 +286,20 @@ def multi_curve_table(out_dir, genes, *, domains=(None,),
 
 
 def finite_difference(hours, values):
+    """Compute numerical time derivative :math:`dy/dt` along potentially non-uniform timestamps.
+
+    Parameters
+    ----------
+    hours : Sequence[float] or numpy.ndarray
+        Strictly increasing 1D array of evaluation times of shape ``(T,)``.
+    values : Sequence[float] or numpy.ndarray
+        Trajectory values evaluated at ``hours`` of shape ``(T,)``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Second-order central finite-difference derivative array of shape ``(T,)``.
+    """
     hours = np.asarray(hours, dtype=float)
     values = np.asarray(values, dtype=float)
     if hours.size < 2:
@@ -194,6 +308,20 @@ def finite_difference(hours, values):
 
 
 def nonlinear_index(model_values, baseline_values):
+    """Quantify trajectory non-linearity as the root-mean-square deviation from piecewise-linear interpolation.
+
+    Parameters
+    ----------
+    model_values : Sequence[float] or numpy.ndarray
+        Continuous DynaST trajectory values of shape ``(T,)``.
+    baseline_values : Sequence[float] or numpy.ndarray
+        Time-aligned piecewise-linear baseline values of shape ``(T,)``.
+
+    Returns
+    -------
+    float
+        Non-linearity index (RMS deviation between continuous and linear trajectories).
+    """
     model_values = np.asarray(model_values, dtype=float)
     baseline_values = np.asarray(baseline_values, dtype=float)
     mask = np.isfinite(model_values) & np.isfinite(baseline_values)
@@ -208,9 +336,25 @@ def nonlinear_index(model_values, baseline_values):
 def nonlinear_index_per_gene(out_dir, *, segments, normalize="lognorm",
                              baseline_mode="source",
                              obs_hours=OBS_HOURS):
-    """Compute NLI for every gene and named time segment.
+    """Rank all genes by trajectory non-linearity index across developmental intervals.
 
-    segments: mapping name -> (hour_min, hour_max)
+    Parameters
+    ----------
+    out_dir : str or pathlib.Path
+        Directory containing dense ``.h5ad`` trajectory frames and manifest.
+    segments : Mapping[str, tuple[float, float]]
+        Mapping from interval name to ``(t_start, t_end)`` bounds.
+    normalize : {"lognorm", "raw"}, default="lognorm"
+        Expression normalization mode.
+    baseline_mode : {"source", "lognorm_obs"}, default="source"
+        Method used to construct the piecewise-linear reference trajectory.
+    obs_hours : Sequence[float], default=(15.0, 17.0, 36.0, 60.0, 96.0)
+        Observed anchor timestamps used when ``baseline_mode="lognorm_obs"``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Per-gene non-linearity scores and peak deviation timestamps per interval.
     """
     manifest, rows = dense_manifest(out_dir)
     genes = manifest["genes"]

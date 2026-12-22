@@ -1,4 +1,4 @@
-"""Domain geometry dynamics computed on registered original-scale coordinates."""
+"""3D anatomical compartment volume, surface, and centroid drift dynamics across continuous frames."""
 from __future__ import annotations
 
 import numpy as np
@@ -10,6 +10,23 @@ from dynast.viz.domain_mesh import voxel_occupancy_volume
 
 def domain_geometry_table(period_arrays, *, grid_size=32,
                           dist_tol_multiplier=2.0):
+    """Compute per-domain cell counts, 3D centroids, bounding extents, and voxelized tissue volumes across developmental frames.
+
+    Parameters
+    ----------
+    period_arrays : Sequence[Mapping[str, Any]] or Mapping[str, Any]
+        Ordered frame records supplying 3D/2D ``coords``, categorical ``domain``
+        labels, and frame timestamps.
+    grid_size : int, default=32
+        Number of regular voxels per spatial axis used for volume estimation.
+    dist_tol_multiplier : float, default=2.0
+        Multiplier on median nearest-neighbor spacing defining occupied tissue voxels.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Tidy morphometric summary table indexed by developmental time and domain.
+    """
     rows = []
     for item in period_arrays:
         period = item["period"]

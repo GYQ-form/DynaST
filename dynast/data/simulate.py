@@ -1,20 +1,4 @@
-"""4D spatial-omics simulator with KNOWN ground truth.
-
-The point of this simulator (pseudocode sec. 1) is *verifiability*: because we
-control the latent dynamics z*(t), the coordinate flow phi*(X,t), and the
-decoder W*, we can check on held-out time points whether the model actually
-learned the dynamics (vs. memorizing / interpolating).
-
-Design borrows the domain-wise spatial-pattern + Negative-Binomial sampling
-idea from NTF's ``analysis/simu_expr_on_domain.py`` and the cluster/slice setup
-from ``mytrain/scripts/simulate_data.py``, and ADDS:
-  * a temporal axis with an analytic latent trajectory z*(t) per domain
-  * an analytic coordinate flow phi*(X,t) with closed-form velocity
-  * independent re-sampling of cells per time point (no point correspondence,
-    reflecting constraint C1).
-
-Ground-truth quantities are stored in ``adata.uns`` for evaluation.
-"""
+"""Synthetic 4D spatial transcriptomics generator with closed-form ground truth."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -31,6 +15,7 @@ except Exception:  # pragma: no cover - anndata may be absent at import time
 
 @dataclass
 class SimConfig:
+    """Configuration dataclass specifying geometry, latent dynamics, and ZINB noise parameters for :func:`simulate_4d_st`."""
     n_cells_per_t: int = 1500
     T: int = 6                       # number of time points (0..T-1)
     G: int = 60                      # number of genes
@@ -103,11 +88,7 @@ class SimConfig:
 # Ground-truth generative components
 # --------------------------------------------------------------------------- #
 def _make_dynamics_generator(cfg: SimConfig, rng: np.random.Generator) -> np.ndarray:
-    """Return generator matrix A [d,d] for the linear latent ODE dz/dt = A z.
-
-    A is built skew-symmetric + small negative-definite part so trajectories
-    rotate and gently contract (stable, non-trivial, fully known).
-    """
+    """Construct stable skew-symmetric plus damped linear generator matrix ``(d, d)``."""
     d = cfg.d_true
     M = rng.standard_normal((d, d))
     skew = (M - M.T) / 2.0            # rotation (energy-preserving)
@@ -145,11 +126,7 @@ def _rk4(f, z0: np.ndarray, t: float, n_steps: int) -> np.ndarray:
 
 def _latent_trajectory(cfg: SimConfig, A: np.ndarray, z0: np.ndarray,
                        t: float, dyn_type: str | None = None) -> np.ndarray:
-    """z*(t) for one domain/cell batch. z0: [d] or [N,d].
-
-    ``dyn_type`` overrides ``cfg.dynamics_type`` for this domain (per-domain
-    heterogeneous dynamics); falls back to the global setting when None.
-    """
+    """Evaluate ground-truth latent state ``z*(t)`` at time ``t`` from initial state ``z0``."""
     z0 = np.asarray(z0, dtype=float)
     dt_type = dyn_type if dyn_type is not None else cfg.dynamics_type
     if dt_type == "static":
@@ -224,14 +201,7 @@ def _spatial_offset(cfg: SimConfig, X0: np.ndarray, center: np.ndarray,
 
 
 def _deform(flow_type: str, cfg: SimConfig, Xc: np.ndarray, t: float):
-    """Apply ONE geometry to already-centered coordinates ``Xc`` [N,C] at time t.
-
-    Returns (coords_local, V_local): the deformed coordinates and analytic
-    velocity, both still in the centered frame (caller adds back the center).
-    All branches share the isotropic growth factor ``scale = 1 + growth*t``.
-    Factored out of ``_flow`` so a single global center can drive either one
-    flow_type for the whole cloud or a different flow_type per domain.
-    """
+    """Apply analytic morphogenetic deformation and instantaneous velocity in centered coordinates."""
     scale = (1.0 + cfg.growth * t)
     if flow_type == "identity":
         # genuinely static domain: a quiescent control region that neither moves
@@ -313,16 +283,7 @@ def _deform(flow_type: str, cfg: SimConfig, Xc: np.ndarray, t: float):
 
 
 def _flow(cfg: SimConfig, X0: np.ndarray, t: float, domain: np.ndarray | None = None):
-    """Coordinate flow phi*(X,t) and analytic velocity V = d/dt phi.
-
-    X0: [N,C]. Returns (coords_t [N,C], V_t [N,C]).
-
-    With ``cfg.domain_flows`` empty, the whole cloud uses ``cfg.flow_type``
-    (single-geometry, backward compatible). With ``domain_flows`` set AND
-    ``domain`` given, each cell deforms with its domain's flow_type, but ALL
-    domains share the same global center (the cloud's t0 mean), so domains move
-    relative to one another (rotate/shear/twist/stay) within one tissue.
-    """
+    """Evaluate closed-form coordinate flow and velocity field ``(coords_t, V_t)`` of shape ``(N, C)`` at time ``t``."""
     if cfg.domain_flows and domain is not None:
         # per-domain heterogeneous geometry about a SHARED global center
         center = X0.mean(0, keepdims=True)
@@ -355,20 +316,21 @@ _CANDIDATE_FLOWS = ["rotation+growth", "shear+growth", "twist+growth", "pulsatio
 # Main driver
 # --------------------------------------------------------------------------- #
 def simulate_4d_st(cfg: SimConfig | None = None, **kwargs):
-    """Generate a list of T AnnData objects with known 4D ground truth.
+    """Simulate an ordered list of ``T`` ``AnnData`` snapshots with known 4D ground truth.
 
-    Each AnnData has:
-        .X                 [N_t, G]   NB-sampled (zero-inflated) counts
-        .obsm['spatial']   [N_t, C]   flowed coordinates phi*(X,t)
-        .obsm['V_true']    [N_t, C]   analytic flow velocity (diagnostic)
-        .obs['time']       float t
-        .obs['domain']     int domain label
-        .layers['mu_true'] [N_t, G]   GT NB mean (pre-sampling)
-        .obsm['z_true']    [N_t, d]   GT per-cell latent (pre cell-noise)
-    Shared ground truth stored on every adata.uns:
-        'A' (generator), 'W_star','b_star' (decoder), 'z0_domains' [n_domains,d],
-        'z_star'  [T, n_domains, d]  domain latent trajectory,
-        'cfg' (dict), 'time_points'.
+    Parameters
+    ----------
+    cfg : SimConfig, optional
+        Simulation configuration; keyword arguments override fields of ``SimConfig``
+        when ``cfg`` is omitted.
+    **kwargs : Any
+        Field overrides forwarded to :class:`SimConfig` when ``cfg`` is ``None``.
+
+    Returns
+    -------
+    list[anndata.AnnData]
+        Sequence of ``T`` spatial snapshots with ZINB raw counts in ``.X``, clean
+        rates in ``.layers["mu_true"]``, and 3D/2D coordinates in ``.obsm["spatial"]``.
     """
     if cfg is None:
         cfg = SimConfig(**kwargs)

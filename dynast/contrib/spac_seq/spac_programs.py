@@ -1,4 +1,4 @@
-"""Reconstruct six SPAC-seq expression programs with sampled sparse NMF."""
+"""Sparse non-negative matrix factorization (NMF) program discovery and marker alignment for SPAC-seq."""
 from __future__ import annotations
 
 import argparse
@@ -32,7 +32,23 @@ PAPER_LABEL_MARKERS = {
 
 
 def align_components(loadings: np.ndarray, genes: list[str], min_score: float = 0.55):
-    """One-to-one component/label alignment by marker loading percentiles."""
+    """Align NMF loading components one-to-one against canonical immune and stromal marker gene sets.
+
+    Parameters
+    ----------
+    loadings : numpy.ndarray
+        Non-negative component-by-gene loading matrix of shape ``(K, G)``.
+    genes : list[str]
+        Ordered gene symbols of length ``G`` corresponding to columns of ``loadings``.
+    min_score : float, default=0.55
+        Minimum marker-loading percentile score required to accept a confident biological label.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Assignment records containing component index, matched program label,
+        percentile alignment score, and detected marker genes.
+    """
     gpos = {g: i for i, g in enumerate(genes)}
     labels = list(PAPER_LABEL_MARKERS)
     score = np.zeros((loadings.shape[0], len(labels)), dtype=float)

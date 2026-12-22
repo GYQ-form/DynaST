@@ -1,22 +1,4 @@
-"""Stage-2 LOTO run on real 4D datasets (design §6 step 4).
-
-Mirrors ``run_sim.py`` but swaps the simulator for ``load_drosophila`` (which
-produces the same AnnData contract from the registered real data) and reads
-``n_domains`` / ``time_points`` from the loader meta instead of a SimConfig.
-
-Prereq: run the cross-period registration once first:
-    python -m dynast.data.align_drosophila
-
-Usage (pin to a free last GPU):
-    CUDA_VISIBLE_DEVICES=0 python -m dynast.cli.run_real --mode interp --path B
-
-The gene panel and Stage-1 encoder/decoder are fitted on every time point; only
-Stage 2 excludes the requested target. This transductive protocol preserves the
-historical Drosophila comparison and is not strict end-to-end LOTO. The encoder
-eats the normalized ``feat``; the decoder targets raw counts with a per-cell
-library-size offset (design §3). ``latent_probe`` is diagnostic only on real
-data; the primary path-B metric is SVG Jaccard vs the linear baseline (§4).
-"""
+"""Command-line interface for training DynaST on real multi-stage spatial transcriptomics series (`dynast-train`)."""
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,4 @@
-"""Simple expression-wave diagnostics across predicted time points."""
+"""Spatial expression wave-front propagation speed diagnostics across continuous 4D frames."""
 from __future__ import annotations
 
 import numpy as np
@@ -6,6 +6,20 @@ import pandas as pd
 
 
 def wave_speed_table(feature_table):
+    """Estimate spatial centroid propagation velocity and net directional displacement per gene.
+
+    Parameters
+    ----------
+    feature_table : pandas.DataFrame
+        Gene spatiotemporal feature table produced by
+        :func:`~dynast.analysis.gene_clustering.build_gene_feature_table`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Per-gene spatial wave speed, net displacement magnitude, and primary
+        propagation axis summary.
+    """
     rows = []
     for gene, sub in feature_table.groupby("gene"):
         sub = sub.sort_values("time")
