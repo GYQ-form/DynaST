@@ -63,9 +63,12 @@ def _decode_array(dataset: h5py.Dataset) -> np.ndarray:
 
 def _read_obs_column(obs: h5py.Group, name: str) -> np.ndarray:
     column = obs[name]
-    if isinstance(column, h5py.Group) and "codes" in column:
-        categories = _decode_array(column["categories"])
-        return categories[column["codes"][...]]
+    if isinstance(column, h5py.Group):
+        if "codes" in column:
+            categories = _decode_array(column["categories"])
+            return categories[column["codes"][...]]
+        if "values" in column:
+            return _decode_array(column["values"])
     return _decode_array(column)
 
 
