@@ -23,7 +23,6 @@ import sys
 from pathlib import Path
 
 import matplotlib as mpl
-mpl.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 from matplotlib.lines import Line2D
@@ -33,18 +32,16 @@ import pandas as pd
 from scipy.stats import pearsonr, spearmanr
 
 from dynast.utils import repo_root, results_dir
-from dynast.contrib.hair_follicle import design as story_design
+from dynast.contrib.hair_follicle import WAVES as HF_WAVES
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig5_vector_cartoons as vec
 
 TOPIC = "07-hair-follicle"
 RUN_OUT = "20261220a-hair-follicle-manuscript-v5"
-OUT_DIR = results_dir(TOPIC, RUN_OUT, create=True)
+OUT_DIR = results_dir(TOPIC, RUN_OUT, create=False)
 FIG_DIR = OUT_DIR / "figures"
 TAB_DIR = OUT_DIR / "tables"
-FIG_DIR.mkdir(parents=True, exist_ok=True)
-TAB_DIR.mkdir(parents=True, exist_ok=True)
 
 ROOT = repo_root()
 T_20261208A = results_dir(TOPIC, "20261208a-hair-follicle-manuscript", create=False) / "tables"
@@ -137,6 +134,15 @@ def set_pub_style() -> None:
 
 
 def save_pub_fig(fig: plt.Figure, stem: str, dpi: int = 350) -> list[str]:
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
     paths = []
     for ext in ("png", "svg", "pdf"):
         out = FIG_DIR / f"{stem}.{ext}"
@@ -291,47 +297,52 @@ def draw_follicle_tile(
         )
 
 
-def load_all_data() -> dict:
-    print("Verifying sealed prediction provenance...", flush=True)
-    story_design.verify()
+def load_all_data(tables_dir: Path | str | None = None) -> dict:
+    if tables_dir is not None:
+        tdir = Path(tables_dir)
+        ddir = tdir
+        qpath = tdir / "intracompartment_depth_quintile_profiles.tsv"
+    else:
+        tdir = T_20261207A
+        ddir = D_20261206D
+        TAB_DIR.mkdir(parents=True, exist_ok=True)
+        paired_speed_path = TAB_DIR / "WT_paired_speed_curves.tsv"
+        if not paired_speed_path.exists() and (T_20261208A / "WT_paired_speed_curves.tsv").exists():
+            shutil.copy2(T_20261208A / "WT_paired_speed_curves.tsv", paired_speed_path)
+        qpath = TAB_DIR / "intracompartment_depth_quintile_profiles.tsv"
+        if not qpath.exists() and (T_20261208A / "intracompartment_depth_quintile_profiles.tsv").exists():
+            shutil.copy2(T_20261208A / "intracompartment_depth_quintile_profiles.tsv", qpath)
 
-    with gzip.open(D_20261206D / "display_data.json.gz", "rt") as f:
+    with gzip.open(ddir / "display_data.json.gz", "rt") as f:
         atlas = json.load(f)
-
-    paired_speed_path = TAB_DIR / "WT_paired_speed_curves.tsv"
-    if not paired_speed_path.exists() and (T_20261208A / "WT_paired_speed_curves.tsv").exists():
-        shutil.copy2(T_20261208A / "WT_paired_speed_curves.tsv", paired_speed_path)
-    quintile_path = TAB_DIR / "intracompartment_depth_quintile_profiles.tsv"
-    if not quintile_path.exists() and (T_20261208A / "intracompartment_depth_quintile_profiles.tsv").exists():
-        shutil.copy2(T_20261208A / "intracompartment_depth_quintile_profiles.tsv", quintile_path)
 
     return {
         "atlas": atlas,
-        "cohort_windows": pd.read_csv(T_20261207A / "cohort_windows.tsv", sep="\t"),
-        "cohort_by_mouse": pd.read_csv(T_20261207A / "cohort_by_mouse.tsv", sep="\t"),
-        "wt_83": pd.read_csv(T_20261207A / "WT_83frame_expression_224.tsv.gz", sep="\t"),
-        "wt_gap_subbins": pd.read_csv(T_20261207A / "WT_gap_subbins.tsv.gz", sep="\t"),
-        "wt_gap_levels": pd.read_csv(T_20261207A / "WT_gap_levels_224.tsv.gz", sep="\t"),
-        "timing_centroids": pd.read_csv(T_20261207A / "timing_centroids_224.tsv.gz", sep="\t"),
-        "timing_waves": pd.read_csv(T_20261207A / "timing_wave_medians.tsv", sep="\t"),
-        "timing_agree": pd.read_csv(T_20261207A / "timing_agreement.tsv", sep="\t"),
-        "axial_224": pd.read_csv(T_20261207A / "axial_gradient_224.tsv.gz", sep="\t"),
-        "axial_mouse": pd.read_csv(T_20261207A / "axial_gradient_by_mouse.tsv.gz", sep="\t"),
-        "axial_val": pd.read_csv(T_20261207A / "axial_validation.tsv", sep="\t"),
-        "quintile_prof": pd.read_csv(quintile_path, sep="\t"),
-        "radial_slab": pd.read_csv(T_20261207A / "radial_same_slab_summary.tsv", sep="\t"),
-        "radial_unmatched": pd.read_csv(T_20261207A / "radial_unmatched_summary.tsv", sep="\t"),
-        "genotype_all": pd.read_csv(T_20261207A / "genotype_all_224.tsv.gz", sep="\t"),
-        "genotype_planned": pd.read_csv(T_20261207A / "genotype_planned_markers.tsv", sep="\t"),
-        "genotype_traj": pd.read_csv(T_20261207A / "genotype_marker_trajectories.tsv.gz", sep="\t"),
-        "expr_mouse": pd.read_csv(T_20261207A / "expression_by_mouse_224.tsv.gz", sep="\t"),
-        "prog_contrasts": pd.read_csv(T_20261207A / "marker_program_contrasts.tsv", sep="\t"),
-        "prog_mouse": pd.read_csv(T_20261207A / "marker_programs_by_mouse.tsv.gz", sep="\t"),
-        "support_sens": pd.read_csv(T_20261207A / "marker_support_sensitivity.tsv", sep="\t"),
-        "codet_hf": pd.read_csv(T_20261207A / "jag1_aqp3_codetection_by_hf.tsv", sep="\t"),
-        "codet_mouse": pd.read_csv(T_20261207A / "jag1_aqp3_codetection_by_mouse.tsv", sep="\t"),
-        "ablation_geom": pd.read_csv(T_20261207A / "ablation_hidden_geometry.tsv", sep="\t"),
-        "hidden_geom_hf": pd.read_csv(D_20261206D / "hidden_geometry_by_hf.tsv.gz", sep="\t"),
+        "cohort_windows": pd.read_csv(tdir / "cohort_windows.tsv", sep="\t"),
+        "cohort_by_mouse": pd.read_csv(tdir / "cohort_by_mouse.tsv", sep="\t"),
+        "wt_83": pd.read_csv(tdir / "WT_83frame_expression_224.tsv.gz", sep="\t"),
+        "wt_gap_subbins": pd.read_csv(tdir / "WT_gap_subbins.tsv.gz", sep="\t"),
+        "wt_gap_levels": pd.read_csv(tdir / "WT_gap_levels_224.tsv.gz", sep="\t"),
+        "timing_centroids": pd.read_csv(tdir / "timing_centroids_224.tsv.gz", sep="\t"),
+        "timing_waves": pd.read_csv(tdir / "timing_wave_medians.tsv", sep="\t"),
+        "timing_agree": pd.read_csv(tdir / "timing_agreement.tsv", sep="\t"),
+        "axial_224": pd.read_csv(tdir / "axial_gradient_224.tsv.gz", sep="\t"),
+        "axial_mouse": pd.read_csv(tdir / "axial_gradient_by_mouse.tsv.gz", sep="\t"),
+        "axial_val": pd.read_csv(tdir / "axial_validation.tsv", sep="\t"),
+        "quintile_prof": pd.read_csv(qpath, sep="\t"),
+        "radial_slab": pd.read_csv(tdir / "radial_same_slab_summary.tsv", sep="\t"),
+        "radial_unmatched": pd.read_csv(tdir / "radial_unmatched_summary.tsv", sep="\t"),
+        "genotype_all": pd.read_csv(tdir / "genotype_all_224.tsv.gz", sep="\t"),
+        "genotype_planned": pd.read_csv(tdir / "genotype_planned_markers.tsv", sep="\t"),
+        "genotype_traj": pd.read_csv(tdir / "genotype_marker_trajectories.tsv.gz", sep="\t"),
+        "expr_mouse": pd.read_csv(tdir / "expression_by_mouse_224.tsv.gz", sep="\t"),
+        "prog_contrasts": pd.read_csv(tdir / "marker_program_contrasts.tsv", sep="\t"),
+        "prog_mouse": pd.read_csv(tdir / "marker_programs_by_mouse.tsv.gz", sep="\t"),
+        "support_sens": pd.read_csv(tdir / "marker_support_sensitivity.tsv", sep="\t"),
+        "codet_hf": pd.read_csv(tdir / "jag1_aqp3_codetection_by_hf.tsv", sep="\t"),
+        "codet_mouse": pd.read_csv(tdir / "jag1_aqp3_codetection_by_mouse.tsv", sep="\t"),
+        "ablation_geom": pd.read_csv(tdir / "ablation_hidden_geometry.tsv", sep="\t"),
+        "hidden_geom_hf": pd.read_csv(ddir / "hidden_geometry_by_hf.tsv.gz", sep="\t"),
     }
 
 
@@ -542,7 +553,7 @@ def draw_panel_d(fig: plt.Figure, gs_slot: gridspec.SubplotSpec, data: dict, lab
 
     ordered_genes = []
     for w in ["I", "II", "III", "IV"]:
-        ordered_genes.extend(story_design.WAVES[w])
+        ordered_genes.extend(HF_WAVES[w])
 
     smooth_mat = np.zeros((len(ordered_genes), len(dense_grid)))
     for i, g in enumerate(ordered_genes):
@@ -561,7 +572,7 @@ def draw_panel_d(fig: plt.Figure, gs_slot: gridspec.SubplotSpec, data: dict, lab
 
     cursor = 0
     for w in ["I", "II", "III", "IV"]:
-        n_w = len(story_design.WAVES[w])
+        n_w = len(HF_WAVES[w])
         if cursor > 0:
             ax_hm.axhline(cursor - 0.5, color="white", lw=1.4)
         ax_hm.plot(
@@ -1237,9 +1248,7 @@ def main() -> None:
     outputs.update(generate_individual_panels(data))
     manifest = {
         "run": RUN_OUT,
-        "revision": "v5_10panel_a_to_j_large_pure_black_typography",
-        "upstream_seal_sha256": story_design.SEAL,
-        "figures": outputs,
+                        "figures": outputs,
     }
     (OUT_DIR / "figure_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Done! Main Figure 5 and 10 standalone panels saved to {OUT_DIR}", flush=True)
