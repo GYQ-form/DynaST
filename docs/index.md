@@ -20,8 +20,8 @@ cell-to-cell tracking.
 :::{grid-item-card} Installation
 :link: installation
 :link-type: doc
-Install DynaST via `pip` or `conda` with optional visualization and
-reproducibility extras.
+Install in one line via `pip install dynast-4d`, or from source / Conda
+with optional visualization extras.
 :::
 
 :::{grid-item-card} Quickstart

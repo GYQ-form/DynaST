@@ -3,14 +3,14 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dynast"
+name = "dynast-4d"
 version = "0.1.0"
 description = "Generative four-dimensional spatial transcriptomics from sparse snapshots"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [
-    { name = "Yuqiao Gong", email = "79566479+GYQ-form@users.noreply.github.com" },
+    { name = "Yuqiao Gong", email = "gongyq@sjtu.edu.cn" },
 ]
 keywords = [
     "spatial-transcriptomics",
@@ -84,6 +84,8 @@ dev = [
 Homepage = "https://github.com/GYQ-form/DynaST"
 Documentation = "https://dynast-4d.readthedocs.io"
 Repository = "https://github.com/GYQ-form/DynaST"
+"Demo Data (Zenodo)" = "https://doi.org/10.5281/zenodo.25473831"
+Changelog = "https://dynast-4d.readthedocs.io/en/latest/changelog.html"
 "Bug Tracker" = "https://github.com/GYQ-form/DynaST/issues"
 
 [project.scripts]
@@ -95,9 +97,6 @@ dynast-viewer = "dynast.cli.viz_4d_app:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["dynast*"]
-
-[tool.setuptools.package-data]
-"dynast.contrib.hair_follicle" = ["geometry_viewer.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

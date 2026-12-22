@@ -1,0 +1,11 @@
+include LICENSE
+include README.md
+include CHANGELOG.md
+include pyproject.toml
+recursive-include dynast *.py *.html
+prune docs
+prune tutorials
+prune reproducibility
+prune tests
+prune .github
+global-exclude __pycache__ *.py[cod] .DS_Store

@@ -22,10 +22,10 @@ from .api import DynaST, DynaSTConfig  # noqa: F401
 
 
 def __getattr__(name: str):
-    if name == "viz":
+    if name in ("viz", "contrib"):
         import importlib
-        mod = importlib.import_module("dynast.viz")
-        globals()["viz"] = mod
+        mod = importlib.import_module(f"dynast.{name}")
+        globals()[name] = mod
         return mod
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -42,5 +42,6 @@ __all__ = [
     "eval",
     "analysis",
     "utils",
+    "contrib",
     "viz",
 ]

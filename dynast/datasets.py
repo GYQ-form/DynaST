@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-# Replaced automatically once the Zenodo deposit is created.
+# Published Zenodo demo dataset record (https://doi.org/10.5281/zenodo.25473831).
 ZENODO_RECORD_ID = "25473831"
 ZENODO_DOI = f"10.5281/zenodo.{ZENODO_RECORD_ID}"
 
@@ -75,7 +76,7 @@ REGISTRY: dict[str, DatasetSpec] = {
         archive="simulation_twist_demo.tar.gz",
         subdir="simulation_twist_demo",
         sha256="ca85fb609b3ea244cfa1df6cef9c08cb6058299952fe04edaef3c0aaca0b868c",
-        approx_size_mb=5.0,
+        approx_size_mb=15.3,
         description=(
             "Synthetic 4D tissue benchmark (axial twist + growth, forced sine "
             "dynamics, ZINB counts) with pretrained backward/interp/extrap checkpoints."
@@ -93,7 +94,7 @@ REGISTRY: dict[str, DatasetSpec] = {
         archive="drosophila_flysta3d_demo.tar.gz",
         subdir="drosophila_flysta3d_demo",
         sha256="2b9c089a7b54b50bb024e384b8b1d0dca6d8308ff80fa38c4355b41b814bec7b",
-        approx_size_mb=45.0,
+        approx_size_mb=43.4,
         description=(
             "Registered 5-stage Flysta3D Drosophila melanogaster atlas "
             "(E14-16h, E16-18h, L1, L2, L3; 1,200 genes) with pretrained DynaST checkpoint."
@@ -117,7 +118,7 @@ REGISTRY: dict[str, DatasetSpec] = {
         archive="hair_follicle_3deep_demo.tar.gz",
         subdir="hair_follicle_3deep_demo",
         sha256="f015d6357e43e1117e291dc85f891da459857f06da7068a93634d4d3550954a9",
-        approx_size_mb=18.0,
+        approx_size_mb=13.3,
         description=(
             "3DEEP-HybISS neonatal mouse hair follicle organogenesis atlas "
             "(504 WT & Foxn1-KO follicles, 224 genes, S0-S4 anchors & G1-G4 validation gaps) "
@@ -140,7 +141,7 @@ REGISTRY: dict[str, DatasetSpec] = {
         archive="spac_seq_tumor_demo.tar.gz",
         subdir="spac_seq_tumor_demo",
         sha256="13cc80ee48172c4859199b494bbbb5847819a87d421486258fec947912ba122c",
-        approx_size_mb=40.0,
+        approx_size_mb=31.1,
         description=(
             "SPAC-seq MC38-OVA mouse colorectal tumor CRISPR screen "
             "(Days 4, 7, 10; 2,000 genes, 12 niches, GP1-GP6 NMF loadings, "
@@ -202,28 +203,37 @@ def _download_archive(spec: DatasetSpec, target_archive: Path) -> None:
             f"Zenodo record ID is not configured yet for dataset {spec.key!r}. "
             f"Place {spec.archive} inside your DYNAST_DATA_DIR directory."
         )
-    print(f"[dynast.datasets] Downloading {spec.archive} (~{spec.approx_size_mb:.0f} MB) from Zenodo...")
+    print(f"[dynast.datasets] Downloading {spec.archive} (~{spec.approx_size_mb:.1f} MB) from Zenodo...")
     tmp_path = target_archive.with_suffix(".tmp")
-    try:
-        req = urllib.request.Request(
-            spec.url,
-            headers={"User-Agent": "DynaST/0.1.0 (+https://github.com/GYQ-form/DynaST)"},
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as out:
-            shutil.copyfileobj(resp, out)
-        tmp_path.replace(target_archive)
-    except urllib.error.HTTPError as exc:
-        if tmp_path.exists():
-            tmp_path.unlink()
-        raise RuntimeError(
-            f"Failed to download {spec.archive} from Zenodo (HTTP {exc.code}). "
-            f"If the deposit ({ZENODO_DOI}) is not yet published, download "
-            f"{spec.archive} manually and place it in DYNAST_DATA_DIR."
-        ) from exc
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink()
-        raise
+    last_exc: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            req = urllib.request.Request(
+                spec.url,
+                headers={"User-Agent": "DynaST/0.1.0 (+https://github.com/GYQ-form/DynaST)"},
+            )
+            with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            tmp_path.replace(target_archive)
+            return
+        except urllib.error.HTTPError as exc:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            if exc.code in (400, 401, 403, 404):
+                raise RuntimeError(
+                    f"Failed to download {spec.archive} from Zenodo (HTTP {exc.code}). "
+                    f"Verify access to https://doi.org/{ZENODO_DOI} or place "
+                    f"{spec.archive} manually in DYNAST_DATA_DIR."
+                ) from exc
+            last_exc = exc
+        except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            last_exc = exc
+        if attempt < 3:
+            time.sleep(2.0 * attempt)
+    assert last_exc is not None
+    raise last_exc
 
 
 def _fetch(key: str, *, cache_dir: str | Path | None = None, verify_sha256: bool = True) -> Path:
